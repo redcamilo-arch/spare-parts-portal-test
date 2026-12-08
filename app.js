@@ -287,6 +287,7 @@ async function showPart(pn) {
       <div><div class="muted small">Unit</div>${esc(p.unit)}</div>
       ${isStaff() ? `<div><div class="muted small">Cost</div><b>${money(p.cost)}</b> <span class="muted small">margin ${p.marginPct}%</span></div><div><div class="muted small">Stock / min.</div>${p.stock} / ${p.minStock}</div><div><div class="muted small">Location · Supplier</div>${esc(p.location)} · ${esc(p.supplier)} (${p.leadDaysSupplier} d)</div>` : ''}
     </div>
+    ${p.revisions?.length ? `<h3 style="margin:18px 0 8px">Revisions</h3><table><tr><th>Rev.</th><th>Where this revision is used</th></tr>${p.revisions.map(r => `<tr><td style="white-space:nowrap">${revCell(r)}</td><td class="small">${r.usedIn.length ? usedLinks(r.usedIn) : '<span class="muted">Not used in any parts list (BOM)</span>'}</td></tr>`).join('')}</table>` : ''}
     <h3 style="margin:18px 0 8px">Where used</h3>
     <table><tr><th>Machine</th><th>Assembly</th><th>Pos.</th></tr>${p.whereUsed.map(w => `<tr class="click" data-go="#/catalog/${w.assemblyId}?pos=${w.pos[0]}"><td>${esc(CATALOG.find(m => m.id === w.machineId)?.name)}</td><td>${esc(w.title)} <span class="muted small">${w.number}</span></td><td>${w.pos.join(', ')}</td></tr>`).join('')}</table>
   </div><div class="mf"><button class="btn" data-act="close">Close</button>${can('customer', 'sales', 'admin') ? `<button class="btn pri" data-act="add" data-pn="${p.partNo}">🛒 Add to order</button>` : ''}</div>`);
@@ -297,12 +298,26 @@ async function viewSearch(q) {
   $('#gq').value = q;
   const r = q.length >= 2 ? await api('/api/search?q=' + encodeURIComponent(q)) : [];
   $('#view').innerHTML = `<div class="card"><h2>Results for “${esc(q)}” <span class="muted small">${r.length} parts</span></h2>
-    ${r.length ? `<table><thead><tr><th>Part no.</th><th>Description</th><th>Where used</th><th class="num">${isStaff() ? 'List price' : 'Your price'}</th>${isStaff() ? '<th class="num">Stock</th>' : ''}<th>Availability</th><th></th></tr></thead><tbody>
-    ${r.map(p => `<tr><td><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a></td><td>${esc(p.description)}</td>
-      <td class="small">${p.whereUsed.map(w => `<a href="#/catalog/${w.assemblyId}?pos=${w.pos[0]}">${esc(w.title)} (pos. ${w.pos.join(', ')})</a>`).join('<br>')}</td>
-      <td class="num">${money(isStaff() ? p.listPrice : p.yourPrice)}</td>${isStaff() ? `<td class="num">${p.stock}</td>` : ''}<td>${avail(p)}</td>
-      <td>${can('customer', 'sales', 'admin') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+    ${r.length ? `<table class="srch"><thead><tr><th>Part no.</th><th>Rev.</th><th>Description</th><th>Where used</th><th class="num">${isStaff() ? 'List price' : 'Your price'}</th>${isStaff() ? '<th class="num">Stock</th>' : ''}<th>Availability</th><th></th></tr></thead><tbody>
+    ${r.map(searchRows).join('')}</tbody></table>`
       : '<p class="muted">No results. Try a part number, part of a description (e.g. “bearing 6205”, “gearbox”, “nut M10”) or an assembly name.</p>'}</div>`;
+}
+
+/* one row per part — or, when the number has revisions, one row per revision (drawing + where that revision is used) */
+const usedLinks = list => list.map(w => `<a href="#/catalog/${w.assemblyId}?pos=${w.pos[0]}">${esc(w.title)}${w.rev ? ` <span class="muted">rev ${esc(w.rev)}</span>` : ''} (pos. ${w.pos.join(', ')})</a>`).join('<br>');
+function revCell(r) {
+  return `<span class="revtag ${r.linked ? '' : 'nl'}">${esc(r.rev)}</span>`
+    + (r.drawingId ? ` <a class="small" href="#/catalog/${r.drawingId}">drawing ›</a>` : ' <span class="muted small">no drawing</span>')
+    + (r.drawingId && !r.linked ? ' <span class="badge b-warn">not linked</span>' : '');
+}
+function searchRows(p) {
+  const revs = p.revisions || [], n = Math.max(1, revs.length), rs = n > 1 ? ` rowspan="${n}"` : '';
+  const fixed = `<td${rs}><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a></td>`;
+  const tail = `<td class="num"${rs}>${money(isStaff() ? p.listPrice : p.yourPrice)}</td>${isStaff() ? `<td class="num"${rs}>${p.stock}</td>` : ''}<td${rs}>${avail(p)}</td>
+      <td${rs}>${can('customer', 'sales', 'admin') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td>`;
+  if (!revs.length) return `<tr>${fixed}<td><span class="muted">—</span></td><td>${esc(p.description)}</td><td class="small">${usedLinks(p.whereUsed)}</td>${tail}</tr>`;
+  return revs.map((r, k) => `<tr class="${k ? 'revrow' : ''}">${k ? '' : fixed}<td>${revCell(r)}</td>${k ? '' : `<td${rs}>${esc(p.description)}</td>`}
+      <td class="small">${r.usedIn.length ? usedLinks(r.usedIn) : '<span class="muted">Not used in any parts list (BOM)</span>'}</td>${k ? '' : tail}</tr>`).join('');
 }
 
 /* ---------------- Cart / new order ---------------- */

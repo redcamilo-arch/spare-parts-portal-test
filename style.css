@@ -157,3 +157,5 @@ a.revtag.other{font-weight:500;background:#f4f6f8;color:var(--muted);border-colo
 .tree .treegrp{margin:10px 14px 2px;font-size:11px;text-transform:uppercase;color:#b45309;font-weight:600}
 .tree a.unlinked{color:#92400e}
 td.rev{font-variant-numeric:tabular-nums;color:#475569}
+table.srch tr.revrow td{border-top:1px dashed var(--line)}
+table.srch td[rowspan]{vertical-align:top;padding-top:10px}

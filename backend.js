@@ -105,7 +105,20 @@ window.STATIC_SITE = true;
   function linkAssemblies() { const ids = new Set(db.assemblies.map(a => a.id)); for (const a of db.assemblies) for (const i of a.items) { const id = i.rev ? asmId(i.partNo, i.rev) : null; if (id && id !== a.id && ids.has(id)) i.assemblyId = id; else delete i.assemblyId; } }
   const isLinked = a => db.machines.some(m => m.overviewId === a.id) || db.assemblies.some(x => x.items.some(i => i.assemblyId === a.id));
   const findAssembly = id => db.assemblies.find(a => a.id === id) || (s => s.find(isLinked) || s.sort((x, y) => String(y.rev).localeCompare(String(x.rev)))[0])(db.assemblies.filter(a => a.number === id));
-  const whereUsed = pn => db.assemblies.filter(a => a.items.some(i => i.partNo === pn)).map(a => ({ assemblyId: a.id, number: a.number, title: a.title, machineId: a.machineId, pos: a.items.filter(i => i.partNo === pn).map(i => i.pos) }));
+  /** every revision of a part/assembly number: its drawings (linked or not) + every BOM line that references a revision */
+  function revisionsOf(pn) {
+    const revs = new Map();
+    for (const a of db.assemblies.filter(a => a.number === pn)) revs.set(a.rev, { rev: a.rev, drawingId: a.id, linked: isLinked(a), usedIn: [] });
+    for (const a of db.assemblies) for (const i of a.items) {
+      if (i.partNo !== pn || !i.rev) continue;
+      if (!revs.has(i.rev)) revs.set(i.rev, { rev: i.rev, drawingId: null, linked: false, usedIn: [] });
+      const r = revs.get(i.rev); let w = r.usedIn.find(x => x.assemblyId === a.id);
+      if (!w) r.usedIn.push(w = { assemblyId: a.id, number: a.number, rev: a.rev, title: a.title, pos: [] });
+      w.pos.push(i.pos);
+    }
+    return [...revs.values()].sort((x, y) => String(x.rev).localeCompare(String(y.rev)));
+  }
+  const whereUsed = pn => db.assemblies.filter(a => a.items.some(i => i.partNo === pn)).map(a => ({ assemblyId: a.id, number: a.number, rev: a.rev, title: a.title, machineId: a.machineId, pos: a.items.filter(i => i.partNo === pn).map(i => i.pos) }));
   function orderView(o, u) {
     const c = db.customers.find(c => c.id === o.customerId);
     const v = structuredClone({ ...o, customerName: c?.name, totals: totals(o), createdByName: db.users.find(x => x.id === o.createdBy)?.name, history: o.history.map(h => ({ ...h, byName: db.users.find(x => x.id === h.by)?.name || '' })) });
@@ -145,9 +158,9 @@ window.STATIC_SITE = true;
     }
     if (p === '/api/search') {
       const terms = (url.searchParams.get('q') || '').toLowerCase().trim().split(/\s+/).filter(Boolean); if (!terms.length || terms.join('').length < 2) return [];
-      return Object.values(db.parts).filter(pt => { const h = (pt.partNo + ' ' + pt.description + ' ' + (pt.descriptionDA || '') + ' ' + whereUsed(pt.partNo).map(w => w.title).join(' ')).toLowerCase(); return terms.every(t => h.includes(t)); }).slice(0, 60).map(pt => ({ ...partView(pt, u), whereUsed: whereUsed(pt.partNo) }));
+      return Object.values(db.parts).filter(pt => { const h = (pt.partNo + ' ' + pt.description + ' ' + (pt.descriptionDA || '') + ' ' + whereUsed(pt.partNo).map(w => w.title).join(' ')).toLowerCase(); return terms.every(t => h.includes(t)); }).slice(0, 60).map(pt => ({ ...partView(pt, u), whereUsed: whereUsed(pt.partNo), revisions: revisionsOf(pt.partNo) }));
     }
-    if ((m = p.match(/^\/api\/parts\/(\w+)$/))) { const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Not found'); return { ...partView(pt, u), whereUsed: whereUsed(pt.partNo) }; }
+    if ((m = p.match(/^\/api\/parts\/(\w+)$/))) { const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Not found'); return { ...partView(pt, u), whereUsed: whereUsed(pt.partNo), revisions: revisionsOf(pt.partNo) }; }
     const canSee = o => STAFF.includes(u.role) || o.customerId === u.customerId;
     if (p === '/api/orders' && M === 'GET') { const st = url.searchParams.get('status'); return db.orders.filter(o => canSee(o) && (!st || st.split(',').includes(o.status))).slice().reverse().map(o => orderView(o, u)); }
     if (p === '/api/orders' && M === 'POST') {
