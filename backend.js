@@ -148,13 +148,13 @@ window.STATIC_SITE = true;
     if (p === '/api/logout') { sessionStorage.removeItem(USER_KEY); return { ok: true }; }
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
-    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblies: m.assemblyIds.map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a) }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
+    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, overview: (o => o && { id: o.id, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: m.assemblyIds.map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a) }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
       const a = findAssembly(m[1]); if (!a) throw err(404, 'Not found');
       return { ...structuredClone(a), sheets: (a.sheets || []).map(s => ({ ...s, image: img(s.image) })), usedIn: db.assemblies.filter(x => x.items.some(i => i.assemblyId === a.id)).map(x => ({ id: x.id, number: x.number, title: x.title })),
         items: a.items.map(i => ({ ...i, part: partView(db.parts[i.partNo], u), subAssembly: i.assemblyId ? (({ id, number, rev, title }) => ({ id, number, rev, title }))(db.assemblies.find(x => x.id === i.assemblyId)) : null })),
-        otherRevs: db.assemblies.filter(x => x.number === a.number && x.id !== a.id).map(x => ({ id: x.id, rev: x.rev, linked: isLinked(x) })), linked: isLinked(a) };
+        self: db.parts[a.number] ? partView(db.parts[a.number], u) : null, otherRevs: db.assemblies.filter(x => x.number === a.number && x.id !== a.id).map(x => ({ id: x.id, rev: x.rev, linked: isLinked(x) })), linked: isLinked(a) };
     }
     if (p === '/api/search') {
       const terms = (url.searchParams.get('q') || '').toLowerCase().trim().split(/\s+/).filter(Boolean); if (!terms.length || terms.join('').length < 2) return [];

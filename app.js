@@ -94,9 +94,9 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
   const tree = CATALOG.map(m => `<details open>
       <summary>${esc(m.name)} ${myMachines.has(m.id) ? '<span class="mine">● my machine</span>' : ''}</summary>
-      <a href="#/catalog/${m.overviewId}" class="${m.overviewId === asmId ? 'active' : ''}"><b>Complete machine</b></a>
-      ${m.assemblies.filter(x => x.linked).map(x => `<a href="#/catalog/${x.id}" class="${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}
-      ${m.assemblies.some(x => !x.linked) ? `<div class="treegrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${m.assemblies.filter(x => !x.linked).map(x => `<a href="#/catalog/${x.id}" class="unlinked ${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}` : ''}
+      ${machineLink(m, asmId)}
+      <div class="kids">${m.assemblies.filter(x => x.linked).map(x => `<a href="#/catalog/${x.id}" class="${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}
+      ${m.assemblies.some(x => !x.linked) ? `<div class="treegrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${m.assemblies.filter(x => !x.linked).map(x => `<a href="#/catalog/${x.id}" class="unlinked ${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}` : ''}</div>
     </details>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = can('customer', 'sales', 'admin');
@@ -119,7 +119,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <div class="gutter" data-g="bom" title="Drag to resize · double-click to reset"></div>
     <section class="bompanel"><div class="bomhead">Parts list <span class="muted small">(${a.items.length} lines)</span></div>
       <div class="bom"><table class="rcols">${bomHead(staff)}
-        <tbody>${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : '<span class="muted">—</span>'}</td>
+        <tbody>${m && a.id === m.overviewId && a.self ? selfRow(a, staff) : ''}${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : '<span class="muted">—</span>'}</td>
           <td>${i.subAssembly ? `<a href="#/catalog/${i.subAssembly.id}">📂 ${esc(i.part.description)} ›</a>` : esc(i.part.description)}</td><td class="num">${i.qty}</td>
           ${staff ? `<td class="num">${money(i.part.cost)}</td><td class="num">${money(i.part.listPrice)}</td><td class="num">${i.part.stock}</td><td>${esc(i.part.location)}</td>` : `<td class="num">${money(i.part.yourPrice)}</td>`}
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -135,6 +135,15 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     tr.addEventListener('click', e => { if (!e.target.closest('button,a')) selectPos(+tr.dataset.pos, false); });
   });
   if (pos) setTimeout(() => selectPos(+pos, true), 60);
+}
+/* top level of the structure: the machine itself, with its own number + revision, description and picture */
+function machineLink(m, asmId) {
+  const o = m.overview || { id: m.overviewId, title: m.name, number: '', rev: '' };
+  return `<a href="#/catalog/${o.id}" class="machine ${o.id === asmId ? 'active' : ''}" title="Top level — opens its own drawing">${o.image ? `<img class="tthumb" src="${o.image}" alt="">` : '<span class="tthumb ph">🏭</span>'}<span class="mt"><b>${esc(o.title)}</b><span class="muted small">${esc(o.number)} · rev ${esc(o.rev)}</span></span></a>`;
+}
+function selfRow(a, staff) {
+  const p = a.self, cols = bomCols(staff).length;
+  return `<tr class="selfrow" title="The machine itself — this is its own drawing"><td><b>0</b></td><td><span class="badge b-asm">🏭 Machine</span></td><td>${thumb({ part: p, partNo: a.number })}</td><td><a href="#" data-act="part" data-pn="${esc(a.number)}">${esc(a.number)}</a></td><td class="rev">${esc(a.rev)}</td><td><b>${esc(p.description)}</b></td><td class="num">1</td><td colspan="${cols - 7}" class="muted small">Top level · complete machine (this drawing)</td></tr>`;
 }
 function selectPos(pos, scroll) {
   SEL_POS = pos; highlight(pos);
@@ -510,7 +519,7 @@ async function adminUsers(head) {
   $('#view').onclick = e => { if (e.target.closest('[data-act=unew]')) form(null); const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid)); };
 }
 async function adminDrawings(head) {
-  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › Complete machine` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number} rev ${a.rev})${a.linked ? '' : ' — not linked'}` }))]);
+  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › ${m.overview ? `${m.overview.title} (${m.overview.number} rev ${m.overview.rev}) — top level` : 'Top level'}` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number} rev ${a.rev})${a.linked ? '' : ' — not linked'}` }))]);
   const sel = sessionStorage.getItem('editAsm') || all[0].id;
   const a = await api('/api/assemblies/' + sel);
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
@@ -551,7 +560,7 @@ function newRevision(cur, head) {
     <label>Assembly number<input name="number" value="${esc(cur.number)}" required></label>
     <label>Revision<input name="rev" placeholder="e.g. 002" required></label>
     <label class="full">Title<input name="title" value="${esc(cur.title)}"></label>
-    <label class="full">Copy parts list (BOM) from<select name="copyFrom"><option value="">— start empty —</option>${CATALOG.flatMap(m => [{ id: m.overviewId, t: 'Complete machine' }, ...m.assemblies.map(x => ({ id: x.id, t: `${x.title} (${x.number} rev ${x.rev})` }))]).map(o => `<option value="${o.id}" ${o.id === cur.id ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}</select></label>
+    <label class="full">Copy parts list (BOM) from<select name="copyFrom"><option value="">— start empty —</option>${CATALOG.flatMap(m => [{ id: m.overviewId, t: m.overview ? `${m.overview.title} (${m.overview.number} rev ${m.overview.rev}) — top level` : 'Top level' }, ...m.assemblies.map(x => ({ id: x.id, t: `${x.title} (${x.number} rev ${x.rev})` }))]).map(o => `<option value="${o.id}" ${o.id === cur.id ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}</select></label>
     <label class="full">Drawing (PNG/JPG exported from CAD)<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label>
     <p class="full muted small">The new revision will not be linked to any parts list until a BOM line references exactly this number + revision (set it in the Rev. column of the parent assembly).</p>
   </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Create revision</button></div></form>`, async f => {
@@ -568,7 +577,7 @@ function newRevision(cur, head) {
 /* ---------------- Drawing register: every drawing number + revision, from rev 000 upwards ---------------- */
 async function adminDrawingList(head) {
   const list = await api('/api/admin/drawings'), admin = can('admin');
-  const status = d => d.overview ? '<span class="badge b-info">complete machine</span>' : d.linked ? '<span class="badge b-ok">linked</span>' : '<span class="badge b-warn">not linked</span>';
+  const status = d => d.overview ? '<span class="badge b-info" title="Top level of the structure (the machine itself)">top level</span>' : d.linked ? '<span class="badge b-ok">linked</span>' : '<span class="badge b-warn">not linked</span>';
   const render = q => {
     const rows = list.filter(d => !q || `${d.number} ${d.rev} ${d.title} ${d.id}`.toLowerCase().includes(q));
     let prev = null;
