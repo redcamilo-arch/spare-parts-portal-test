@@ -566,32 +566,23 @@ function newRevision(cur, head) {
 }
 
 /* ---------------- Upload drawings and pictures (administrator only) ----------------
- * The FILE NAME says where each file goes:
- *   1010010380_002.jpg        drawing of assembly 1010010380, revision 002 (sheet 1)
- *   1010010380 - 002.jpg      same (as written on the drawings)
- *   1010010380_002_2.jpg      sheet 2 of that revision   (also _s2, _sheet2, _ark2)
- *   1010010380.jpg            picture of part 1010010380 (also _photo, _foto, _pic, _picture, _thumb)
+ * The FILE NAME says where each file goes (Bredal convention):
+ *   1010010380sp1_002.png     drawing of 1010010380, page (sheet) 1, revision 002
+ *   1010010380sp2_002.png     page 2 of the same revision — a part number can have several drawings
+ *   1010010380.png            picture (icon) of part 1010010380
+ * Separators between number, "sp" and revision are optional (1010010380_sp1_002.png also works).
  */
-const PHOTO_WORDS = /^(photo|foto|pic|picture|thumb|thumbnail|billede|img)$/i;
+const UPLOAD_HELP = 'Use 1010010380sp1_002.png for drawings (page 1, rev 002) or 1010010380.png for pictures';
 function parseUploadName(fileName) {
   const ext = (fileName.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
-  const base = fileName.replace(/\.[^.]+$/, '');
-  const tok = base.split(/[\s_\-–.]+/).filter(Boolean);
+  const base = fileName.replace(/\.[^.]+$/, '').trim();
   const r = { fileName, ext, number: null, kind: null, rev: null, sheet: 1, error: null };
   if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return { ...r, error: 'Only PNG / JPG / WebP images' };
-  if (!tok.length || !/^\d{5,}$/.test(tok[0])) return { ...r, error: 'The name must start with the part / assembly number' };
-  r.number = tok[0];
-  const rest = tok.slice(1);
-  if (!rest.length || rest.some(t => PHOTO_WORDS.test(t))) return { ...r, kind: 'photo' };
-  let t = rest[0].replace(/^rev\.?/i, '') || rest[1];
-  if (/^rev\.?$/i.test(rest[0])) rest.shift();
-  t = rest[0].replace(/^rev\.?/i, '');
-  if (!/^[0-9A-Z]{1,3}$/i.test(t)) return { ...r, error: `Cannot read the revision from “${rest[0]}”` };
-  r.kind = 'drawing'; r.rev = /^\d+$/.test(t) ? t.padStart(3, '0') : t.toUpperCase();
-  const s = rest[1]?.match(/^(?:s|sheet|ark|blad|page|p)?(\d{1,2})$/i);
-  if (rest[1] && !s) return { ...r, error: `Cannot read the sheet number from “${rest[1]}”` };
-  if (s) r.sheet = +s[1];
-  return r;
+  let m = base.match(/^(\d{5,})[\s_\-]*sp\s*(\d{1,2})[\s_\-]*(?:rev\.?)?[\s_\-]*([0-9A-Z]{1,3})$/i);
+  if (m) return { ...r, kind: 'drawing', number: m[1], sheet: +m[2] || 1, rev: /^\d+$/.test(m[3]) ? m[3].padStart(3, '0') : m[3].toUpperCase() };
+  if (/^\d{5,}$/.test(base)) return { ...r, kind: 'photo', number: base };
+  if (/^\d{5,}[\s_\-]*sp\s*\d{1,2}$/i.test(base)) return { ...r, error: 'Revision missing — ' + UPLOAD_HELP };
+  return { ...r, error: 'Name not recognised — ' + UPLOAD_HELP };
 }
 
 async function adminUpload(head) {
@@ -602,9 +593,9 @@ async function adminUpload(head) {
   $('#view').innerHTML = `<div class="card">${head}
     <div id="drop" class="drop"><b>Drop drawings and pictures here</b> or <label class="btn sm pri">choose files<input type="file" id="upf" multiple accept="image/png,image/jpeg,image/webp" hidden></label>
       <div class="muted small" style="margin-top:8px">The file name decides where each file goes:
-        <code>1010010380_002.jpg</code> or <code>1010010380 - 002.jpg</code> = drawing rev 002 ·
-        <code>1010010380_002_2.jpg</code> = sheet 2 ·
-        <code>1010010380.jpg</code> or <code>1010010380_photo.jpg</code> = part picture</div></div>
+        <code>1010010380sp1_002.png</code> = drawing page 1, rev 002 ·
+        <code>1010010380sp2_002.png</code> = page 2 (a part can have several drawings) ·
+        <code>1010010380.png</code> = part picture (icon)</div></div>
     <div id="uplist"></div></div>`;
   const plan = r => {
     if (r.error) return { ok: false, text: r.error };
@@ -618,11 +609,11 @@ async function adminUpload(head) {
     const exists = all.some(a => a.id === id) || sameNo.some(a => a.id === id);
     if (exists) {
       r.target = id; const n = r.sheetsNow ?? null;
-      return { ok: true, text: `Drawing <b>${r.number} rev ${r.rev}</b> — sheet ${r.sheet}${n !== null && r.sheet <= n ? ' (replaces the image, balloons are kept)' : ' (added)'}` };
+      return { ok: true, text: `Drawing <b>${r.number} rev ${r.rev}</b> — page ${r.sheet}${n !== null && r.sheet <= n ? ' (replaces the image, balloons are kept)' : ' (added)'}` };
     }
     const base = sameNo.sort((x, y) => String(y.rev).localeCompare(String(x.rev)))[0];
     r.newRev = true; r.copyFrom = base?.id || '';
-    if (r.sheet > 1) return { ok: false, text: `Rev ${r.rev} of ${r.number} does not exist yet — upload sheet 1 first` };
+    if (r.sheet > 1) return { ok: false, text: `Rev ${r.rev} of ${r.number} does not exist yet — upload page 1 (sp1) first` };
     return { ok: true, warn: true, text: `<b>New revision</b> ${r.number} rev ${r.rev} — created <b>not linked</b>${base ? `; parts list copied from rev ${esc(base.rev)}` : P[r.number] ? '' : '; new number (not in the parts list yet)'}` };
   };
   const paint = () => {
