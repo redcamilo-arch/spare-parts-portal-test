@@ -99,6 +99,12 @@ window.STATIC_SITE = true;
     else Object.assign(v, { cost: p.cost, stock: p.stock, minStock: p.minStock, location: p.location, supplier: p.supplier, leadDaysSupplier: p.leadDays, marginPct: p.listPrice ? r2((p.listPrice - p.cost) / p.listPrice * 100) : 0 });
     return v;
   }
+  /* revisions (same rules as the server): a BOM line links to a sub-assembly only on an exact number_rev match */
+  const fmtRev = r => (r === null || r === undefined || r === '') ? null : /^\d+$/.test(String(r)) ? String(r).padStart(3, '0') : String(r).toUpperCase();
+  const asmId = (n, r) => `${n}_${r ?? '000'}`;
+  function linkAssemblies() { const ids = new Set(db.assemblies.map(a => a.id)); for (const a of db.assemblies) for (const i of a.items) { const id = i.rev ? asmId(i.partNo, i.rev) : null; if (id && id !== a.id && ids.has(id)) i.assemblyId = id; else delete i.assemblyId; } }
+  const isLinked = a => db.machines.some(m => m.overviewId === a.id) || db.assemblies.some(x => x.items.some(i => i.assemblyId === a.id));
+  const findAssembly = id => db.assemblies.find(a => a.id === id) || (s => s.find(isLinked) || s.sort((x, y) => String(y.rev).localeCompare(String(x.rev)))[0])(db.assemblies.filter(a => a.number === id));
   const whereUsed = pn => db.assemblies.filter(a => a.items.some(i => i.partNo === pn)).map(a => ({ assemblyId: a.id, number: a.number, title: a.title, machineId: a.machineId, pos: a.items.filter(i => i.partNo === pn).map(i => i.pos) }));
   function orderView(o, u) {
     const c = db.customers.find(c => c.id === o.customerId);
@@ -129,12 +135,13 @@ window.STATIC_SITE = true;
     if (p === '/api/logout') { sessionStorage.removeItem(USER_KEY); return { ok: true }; }
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
-    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblies: m.assemblyIds.map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, title: a.title, items: a.items.length }; }).sort((x, y) => x.title.localeCompare(y.title)) }));
+    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblies: m.assemblyIds.map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a) }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
-      const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
+      const a = findAssembly(m[1]); if (!a) throw err(404, 'Not found');
       return { ...structuredClone(a), sheets: (a.sheets || []).map(s => ({ ...s, image: img(s.image) })), usedIn: db.assemblies.filter(x => x.items.some(i => i.assemblyId === a.id)).map(x => ({ id: x.id, number: x.number, title: x.title })),
-        items: a.items.map(i => ({ ...i, part: partView(db.parts[i.partNo], u), subAssembly: i.assemblyId ? (({ id, number, title }) => ({ id, number, title }))(db.assemblies.find(x => x.id === i.assemblyId)) : null })) };
+        items: a.items.map(i => ({ ...i, part: partView(db.parts[i.partNo], u), subAssembly: i.assemblyId ? (({ id, number, rev, title }) => ({ id, number, rev, title }))(db.assemblies.find(x => x.id === i.assemblyId)) : null })),
+        otherRevs: db.assemblies.filter(x => x.number === a.number && x.id !== a.id).map(x => ({ id: x.id, rev: x.rev, linked: isLinked(x) })), linked: isLinked(a) };
     }
     if (p === '/api/search') {
       const terms = (url.searchParams.get('q') || '').toLowerCase().trim().split(/\s+/).filter(Boolean); if (!terms.length || terms.join('').length < 2) return [];
@@ -214,11 +221,24 @@ window.STATIC_SITE = true;
       Object.assign(x, { email: String(b.email).trim(), name: String(b.name || ''), role: b.role, customerId: b.role === 'customer' ? b.customerId : null, active: b.active !== false });
       save(); return publicUser(x);
     }
+    if (p === '/api/admin/assemblies/new-revision') {
+      need(u, 'admin'); const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
+      if (!/^[\w.-]{2,30}$/.test(number) || !rev) throw err(400, 'Number and revision are required');
+      const id = asmId(number, rev); if (db.assemblies.some(a => a.id === id)) throw err(409, `${number} rev ${rev} already exists`);
+      if (!/^data:image\/(png|jpeg|webp);base64,/.test(String(b.image || ''))) throw err(400, 'A drawing image (PNG/JPG) is required');
+      const base = db.assemblies.find(a => a.id === b.copyFrom), machineId = base?.machineId || db.machines[0].id;
+      const a = { id, number, rev, title: String(b.title || base?.title || number), machineId, pages: [], note: base ? `Parts list copied from rev ${base.rev} — verify positions against the new drawing.` : '',
+        sheets: [{ image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: '1', hotspots: [] }], items: base ? structuredClone(base.items).map(({ assemblyId, ...i }) => i) : [] };
+      db.assemblies.push(a); db.machines.find(x => x.id === machineId)?.assemblyIds.push(id); linkAssemblies();
+      if (!db.parts[number]) db.parts[number] = { partNo: number, description: a.title, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: 'In-house production', leadDays: 15 };
+      save(); return a;
+    }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)$/))) {
       need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
       const si = Math.max(0, +b.sheet || 0);
       if (b.image) (a.sheets ||= []).push({ image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: 'upload', hotspots: [] });
       if (Array.isArray(b.hotspots) && a.sheets?.[si]) a.sheets[si].hotspots = b.hotspots.map(h => ({ pos: +h.pos, x: +h.x, y: +h.y }));
+      if (b.lineRevs && typeof b.lineRevs === 'object') { for (const i of a.items) if (String(i.pos) in b.lineRevs) i.rev = fmtRev(String(b.lineRevs[i.pos]).trim()); linkAssemblies(); }
       save(); return a;
     }
     throw err(404, 'Route not found');

@@ -91,12 +91,13 @@ let CUR_ASM = null, SEL_POS = null;
 async function viewCatalog(asmId, pos, sheetIdx) {
   const myMachines = new Set((CUSTOMER?.machines || []).map(m => m.machineId));
   if (!asmId) asmId = CATALOG[0].overviewId;
+  const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
   const tree = CATALOG.map(m => `<details open>
       <summary>${esc(m.name)} ${myMachines.has(m.id) ? '<span class="mine">● my machine</span>' : ''}</summary>
       <a href="#/catalog/${m.overviewId}" class="${m.overviewId === asmId ? 'active' : ''}"><b>Complete machine</b></a>
-      ${m.assemblies.map(a => `<a href="#/catalog/${a.id}" class="${a.id === asmId ? 'active' : ''}">${esc(a.title)} <span class="muted small">${a.number}</span></a>`).join('')}
+      ${m.assemblies.filter(x => x.linked).map(x => `<a href="#/catalog/${x.id}" class="${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}
+      ${m.assemblies.some(x => !x.linked) ? `<div class="treegrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${m.assemblies.filter(x => !x.linked).map(x => `<a href="#/catalog/${x.id}" class="unlinked ${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}` : ''}
     </details>`).join('');
-  const a = CUR_ASM = await api('/api/assemblies/' + asmId);
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = can('customer', 'sales', 'admin');
   const sheets = a.sheets || [];
@@ -108,15 +109,17 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <aside class="tree"><h4>Structure</h4>${tree}</aside>
     <div class="gutter" data-g="tree" title="Drag to resize · double-click to reset"></div>
     <section class="right">
-      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span>
+      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>
+        ${(a.otherRevs || []).map(o => `<a class="revtag other" href="#/catalog/${o.id}" title="${o.linked ? 'Linked in a parts list' : 'Not linked to any parts list'}">rev ${esc(o.rev)}${o.linked ? '' : ' ⛓︎̸'}</a>`).join('')}
         ${sheets.length > 1 ? `<span class="sheets">${sheets.map((s, i) => `<a href="#/catalog/${a.id}?sheet=${i}" class="${i === sheetIdx ? 'active' : ''}">Sheet ${i + 1}</a>`).join('')}</span>` : ''}
         <span style="flex:1"></span><span class="muted small">Parts book p. ${(a.pages || []).join(', ')}</span><button class="btn sm noprint" data-act="print">🖨 Print</button></div>
+      ${!a.linked || a.note ? `<div class="revnote">${!a.linked ? `⚠ <b>Not linked:</b> no parts list (BOM) uses <b>${esc(a.number)} rev ${esc(a.rev)}</b>, so this drawing stands alone. It is linked automatically when a BOM line references this exact number + revision.` : ''} ${a.note ? `<span class="muted">${esc(a.note)}</span>` : ''}</div>` : ''}
       <div class="draw" id="draw"></div>
     </section>
     <div class="gutter" data-g="bom" title="Drag to resize · double-click to reset"></div>
     <section class="bompanel"><div class="bomhead">Parts list <span class="muted small">(${a.items.length} lines)</span></div>
       <div class="bom"><table class="rcols">${bomHead(staff)}
-        <tbody>${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td>
+        <tbody>${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : '<span class="muted">—</span>'}</td>
           <td>${i.subAssembly ? `<a href="#/catalog/${i.subAssembly.id}">📂 ${esc(i.part.description)} ›</a>` : esc(i.part.description)}</td><td class="num">${i.qty}</td>
           ${staff ? `<td class="num">${money(i.part.cost)}</td><td class="num">${money(i.part.listPrice)}</td><td class="num">${i.part.stock}</td><td>${esc(i.part.location)}</td>` : `<td class="num">${money(i.part.yourPrice)}</td>`}
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -193,7 +196,7 @@ window.addEventListener('hashchange', () => { const t = $('#hstip'); if (t) t.hi
 /* parts-list columns: [key, label, default width, numeric] — widths resizable and remembered */
 const COLS_KEY = 'sp-cols-v1';
 function bomCols(staff) {
-  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 112], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
+  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 112], ['rev', 'Rev.', 58], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
     ...(staff ? [['cost', 'Cost', 105, 1], ['list', 'List price', 110, 1], ['stock', 'Stock', 64, 1], ['loc', 'Location', 86]] : [['price', 'Your price', 110, 1]]),
     ['avail', 'Availability', 130], ['add', '', 86]];
 }
@@ -492,25 +495,26 @@ async function adminUsers(head) {
   $('#view').onclick = e => { if (e.target.closest('[data-act=unew]')) form(null); const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid)); };
 }
 async function adminDrawings(head) {
-  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › Complete machine` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number})` }))]);
+  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › Complete machine` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number} rev ${a.rev})${a.linked ? '' : ' — not linked'}` }))]);
   const sel = sessionStorage.getItem('editAsm') || all[0].id;
   const a = await api('/api/assemblies/' + sel);
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
   const sheet = a.sheets?.[si];
-  let curPos = a.items[0]?.pos; const hs = JSON.parse(JSON.stringify(sheet?.hotspots || []));
+  let curPos = a.items[0]?.pos; const hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
   $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><select id="asel">${all.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
     ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
-    <label class="btn">🖼 Upload drawing (PNG/JPG exported from CAD)<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><span class="grow"></span><button class="btn pri" data-act="hsave" ${sheet ? '' : 'disabled'}>Save balloons</button></div>
+    <label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button><span class="grow"></span><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
     <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
-    <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
+    <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th title="Revision of the referenced part / assembly drawing. A line links to a sub-assembly only when number + revision match.">Rev.</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
     <p class="muted small">Balloons were detected automatically when the parts book was imported. To fix or add one: pick the position in the list and click on the drawing. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
   const paint = () => {
     if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: (x, y) => { const h = hs.find(h => h.pos === curPos); if (h) Object.assign(h, { x, y }); else hs.push({ pos: curPos, x, y }); const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; paint(); } });
     else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
-    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'sel' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.part?.description)}</td><td>${hs.some(h => h.pos === i.pos) ? '✔' : '<span class="badge b-warn">missing</span>'}</td></tr>`).join('');
+    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'sel' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td><input class="lrev" data-pos="${i.pos}" value="${esc(lineRevs[i.pos] ?? i.rev ?? '')}" placeholder="—" size="4"></td><td>${hs.some(h => h.pos === i.pos) ? '✔' : '<span class="badge b-warn">missing</span>'}</td></tr>`).join('');
     highlight(curPos);
   };
   paint();
+  $('#view').oninput = e => { if (e.target.classList.contains('lrev')) lineRevs[e.target.dataset.pos] = e.target.value; };
   $('#asel').onchange = e => { sessionStorage.setItem('editAsm', e.target.value); sessionStorage.removeItem('editSheet'); adminDrawings(head); };
   if ($('#ssel')) $('#ssel').onchange = e => { sessionStorage.setItem('editSheet', e.target.value); adminDrawings(head); };
   $('#aimg').onchange = async e => {
@@ -521,8 +525,29 @@ async function adminDrawings(head) {
   };
   $('#view').onclick = async e => {
     const tr = e.target.closest('tr[data-hpos]'); if (tr) { curPos = +tr.dataset.hpos; paint(); }
-    if (e.target.closest('[data-act=hsave]')) { await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, hotspots: hs } }); toast('Balloons saved'); }
+    if (e.target.closest('[data-act=hsave]')) { await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: hs } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
+    if (e.target.closest('#newrev')) newRevision(a, head);
   };
+}
+
+/* upload a NEW drawing revision of an assembly — it stays "not linked" until a BOM line references number + rev */
+function newRevision(cur, head) {
+  modal(`<form><div class="mh">New drawing revision</div><div class="mb form">
+    <label>Assembly number<input name="number" value="${esc(cur.number)}" required></label>
+    <label>Revision<input name="rev" placeholder="e.g. 002" required></label>
+    <label class="full">Title<input name="title" value="${esc(cur.title)}"></label>
+    <label class="full">Copy parts list (BOM) from<select name="copyFrom"><option value="">— start empty —</option>${CATALOG.flatMap(m => [{ id: m.overviewId, t: 'Complete machine' }, ...m.assemblies.map(x => ({ id: x.id, t: `${x.title} (${x.number} rev ${x.rev})` }))]).map(o => `<option value="${o.id}" ${o.id === cur.id ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}</select></label>
+    <label class="full">Drawing (PNG/JPG exported from CAD)<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label>
+    <p class="full muted small">The new revision will not be linked to any parts list until a BOM line references exactly this number + revision (set it in the Rev. column of the parent assembly).</p>
+  </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Create revision</button></div></form>`, async f => {
+    const file = $('#modal input[name=file]').files[0]; if (!file) return toast('Choose the drawing file');
+    if (file.size > 12e6) return toast('Image too large (max 12 MB)');
+    const image = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
+    const dim = await new Promise(r => { const im = new Image(); im.onload = () => r({ w: im.naturalWidth, h: im.naturalHeight }); im.src = image; });
+    const a = await api('/api/admin/assemblies/new-revision', { body: { number: f.number, rev: f.rev, title: f.title, copyFrom: f.copyFrom, image, ...dim } });
+    CATALOG = await api('/api/catalog'); sessionStorage.setItem('editAsm', a.id); sessionStorage.removeItem('editSheet');
+    toast(`Revision ${a.rev} created (not linked) — place the balloons`); adminDrawings(head);
+  });
 }
 
 /* ---------------- My account ---------------- */
