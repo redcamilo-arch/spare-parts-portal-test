@@ -450,10 +450,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, upload: adminUpload }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, upload: adminUpload }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -563,6 +563,54 @@ function newRevision(cur, head) {
     CATALOG = await api('/api/catalog'); sessionStorage.setItem('editAsm', a.id); sessionStorage.removeItem('editSheet');
     toast(`Revision ${a.rev} created (not linked) — place the balloons`); adminDrawings(head);
   });
+}
+
+/* ---------------- Drawing register: every drawing number + revision, from rev 000 upwards ---------------- */
+async function adminDrawingList(head) {
+  const list = await api('/api/admin/drawings'), admin = can('admin');
+  const status = d => d.overview ? '<span class="badge b-info">complete machine</span>' : d.linked ? '<span class="badge b-ok">linked</span>' : '<span class="badge b-warn">not linked</span>';
+  const render = q => {
+    const rows = list.filter(d => !q || `${d.number} ${d.rev} ${d.title} ${d.id}`.toLowerCase().includes(q));
+    let prev = null;
+    return rows.map(d => {
+      const first = d.number !== prev; prev = d.number;
+      return `<tr class="${first ? 'grpstart' : 'grpcont'}">
+        <td>${first ? `<b>${esc(d.number)}</b>` : ''}</td>
+        <td><span class="revtag ${d.linked || d.overview ? '' : 'nl'}">${esc(d.rev)}</span></td>
+        <td>${esc(d.title)}</td>
+        <td>${status(d)}</td>
+        <td class="small">${d.usedIn.length ? d.usedIn.map(x => `<a href="#/catalog/${x.id}">${esc(x.title)} <span class="muted">rev ${esc(x.rev)}</span></a>`).join('<br>') : '<span class="muted">—</span>'}</td>
+        <td class="small">${d.sheets.length ? d.sheets.map(s => `<span class="pagechip" title="${s.balloons} balloons${s.uploaded ? ' · uploaded' : ' · from parts book'}"><a href="#/catalog/${d.id}?sheet=${s.index}">sp${s.page}</a>${admin ? `<button class="x" data-del="${d.id}" data-sheet="${s.index}" title="Delete page ${s.page}">×</button>` : ''}</span>`).join(' ') : '<span class="muted">no drawing</span>'}</td>
+        <td class="num">${d.lines}</td>
+        <td class="nowrap"><a class="btn sm" href="#/catalog/${d.id}">Open</a>${admin ? ` <button class="btn sm bad" data-del="${d.id}" ${d.overview || d.linked ? `disabled title="${d.overview ? 'The complete-machine drawing cannot be deleted' : 'Linked in a parts list — change the BOM line revision first'}"` : 'title="Delete this revision"'}>🗑</button>` : ''}</td></tr>`;
+    }).join('') || '<tr><td colspan="8" class="muted">No drawings match.</td></tr>';
+  };
+  const numbers = new Set(list.map(d => d.number)).size;
+  $('#view').innerHTML = `<div class="card">${head}
+    <div class="toolbar"><input id="dq" class="grow" placeholder="Filter by number, revision or title…">
+      <span class="muted small">${numbers} drawing numbers · ${list.length} revisions · ${list.reduce((s, d) => s + d.sheets.length, 0)} pages</span></div>
+    <div style="max-height:68vh;overflow:auto"><table class="dlist"><thead><tr><th>Number</th><th>Rev.</th><th>Title</th><th>Status</th><th>Used in (parts list)</th><th>Pages</th><th class="num">BOM lines</th><th></th></tr></thead>
+    <tbody id="dtb">${render('')}</tbody></table></div>
+    ${admin ? '<p class="muted small">Deleting needs an extra confirmation: you must type the exact drawing id. Linked revisions and the complete-machine drawing cannot be deleted.</p>' : ''}</div>`;
+  $('#dq').oninput = e => { $('#dtb').innerHTML = render(e.target.value.toLowerCase().trim()); };
+  $('#view').onclick = e => {
+    const b = e.target.closest('[data-del]'); if (!b || b.disabled || !admin) return;
+    e.preventDefault();
+    const d = list.find(x => x.id === b.dataset.del), sheet = b.dataset.sheet !== undefined ? +b.dataset.sheet : null;
+    const what = sheet === null ? `the whole revision <b>${esc(d.number)} rev ${esc(d.rev)}</b> (${d.sheets.length} page(s), ${d.lines} BOM lines)` : `<b>page sp${sheet + 1}</b> of ${esc(d.number)} rev ${esc(d.rev)} (${d.sheets[sheet].balloons} balloons)`;
+    modal(`<form><div class="mh">⚠ Delete drawing</div><div class="mb">
+      <p>You are about to permanently delete ${what}.</p>
+      ${sheet !== null && d.sheets.length === 1 ? '<p class="err">This is the only page — the revision will remain without a drawing.</p>' : ''}
+      <p class="small">This cannot be undone from the portal (only by restoring a backup). To confirm, type the drawing id <code>${esc(d.id)}</code>:</p>
+      <input name="confirm" autocomplete="off" placeholder="${esc(d.id)}" style="width:100%">
+      <label class="small" style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" name="sure" value="1"> I understand this deletes the drawing permanently</label>
+    </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad" id="delgo" disabled>Delete permanently</button></div></form>`, async f => {
+      const r = await api(`/api/admin/assemblies/${encodeURIComponent(d.id)}/delete`, { body: { confirm: f.confirm.trim(), ...(sheet !== null ? { sheet } : {}) } });
+      CATALOG = await api('/api/catalog'); toast('Deleted: ' + r.deleted); adminDrawingList(head);
+    });
+    const form = $('#modal form'), check = () => { $('#delgo').disabled = !(form.confirm.value.trim() === d.id && form.sure.checked); };
+    form.confirm.oninput = check; form.sure.onchange = check;
+  };
 }
 
 /* ---------------- Upload drawings and pictures (administrator only) ----------------

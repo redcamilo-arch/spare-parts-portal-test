@@ -165,3 +165,10 @@ table.srch td[rowspan]{vertical-align:top;padding-top:10px}
 .drop code{background:#eef1f4;padding:1px 5px;border-radius:4px;font-size:12px}
 table.uptab tr.bad td{background:#fff5f5}
 table.uptab img.thumb{width:56px;height:42px}
+/* drawing register */
+table.dlist tr.grpstart td{border-top:2px solid #e3e8ee}
+table.dlist tr.grpcont td{border-top:1px dashed var(--line)}
+.pagechip{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:10px;padding:0 4px 0 7px;margin:1px 2px 1px 0;background:#fff}
+.pagechip .x{border:0;background:none;color:#b91c1c;cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
+.pagechip .x:hover{background:#fde2e2;border-radius:8px}
+.nowrap{white-space:nowrap}

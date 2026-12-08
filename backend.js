@@ -234,6 +234,24 @@ window.STATIC_SITE = true;
       Object.assign(x, { email: String(b.email).trim(), name: String(b.name || ''), role: b.role, customerId: b.role === 'customer' ? b.customerId : null, active: b.active !== false });
       save(); return publicUser(x);
     }
+    if (p === '/api/admin/drawings') {
+      need(u, ...STAFF);
+      return db.assemblies.map(a => ({ id: a.id, number: a.number, rev: a.rev, title: a.title, machineId: a.machineId,
+        overview: db.machines.some(x => x.overviewId === a.id), linked: isLinked(a), lines: a.items.length,
+        sheets: (a.sheets || []).map((s, i) => ({ index: i, page: i + 1, balloons: (s.hotspots || []).length, uploaded: String(s.image).startsWith('data:') })),
+        usedIn: db.assemblies.filter(x => x.items.some(i => i.assemblyId === a.id)).map(x => ({ id: x.id, number: x.number, rev: x.rev, title: x.title })) }))
+        .sort((x, y) => x.number.localeCompare(y.number) || String(x.rev).localeCompare(String(y.rev)));
+    }
+    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/delete$/))) {
+      need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
+      if (b.confirm !== a.id) throw err(400, `Confirmation does not match — type ${a.id}`);
+      if (Number.isInteger(b.sheet)) { if (!a.sheets?.[b.sheet]) throw err(404, 'Page not found'); a.sheets.splice(b.sheet, 1); save(); return { ok: true, deleted: `${a.id} page ${b.sheet + 1}` }; }
+      if (db.machines.some(x => x.overviewId === a.id)) throw err(409, 'This is the complete-machine drawing and cannot be deleted');
+      const users = db.assemblies.filter(x => x.items.some(i => i.assemblyId === a.id));
+      if (users.length) throw err(409, `Linked in ${users.map(x => `${x.number} rev ${x.rev}`).join(', ')} — change the revision on those BOM lines first`);
+      db.assemblies = db.assemblies.filter(x => x !== a); db.machines.forEach(x => { x.assemblyIds = x.assemblyIds.filter(id => id !== a.id); });
+      linkAssemblies(); save(); return { ok: true, deleted: a.id };
+    }
     if (p === '/api/admin/assemblies/new-revision') {
       need(u, 'admin'); const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
       if (!/^[\w.-]{2,30}$/.test(number) || !rev) throw err(400, 'Number and revision are required');
