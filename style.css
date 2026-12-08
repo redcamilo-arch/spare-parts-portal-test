@@ -172,3 +172,7 @@ table.dlist tr.grpcont td{border-top:1px dashed var(--line)}
 .pagechip .x{border:0;background:none;color:#b91c1c;cursor:pointer;font-size:14px;line-height:1;padding:0 2px}
 .pagechip .x:hover{background:#fde2e2;border-radius:8px}
 .nowrap{white-space:nowrap}
+/* Picture list */
+table.plist td { vertical-align: middle; }
+.plimg { width: 64px; height: 48px; object-fit: contain; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.plimg.ph { cursor: default; color: #9ca3af; font-size: 20px; background: #f9fafb; }

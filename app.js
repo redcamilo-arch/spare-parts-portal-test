@@ -450,10 +450,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, upload: adminUpload }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, upload: adminUpload }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -602,14 +602,82 @@ async function adminDrawingList(head) {
       <p>You are about to permanently delete ${what}.</p>
       ${sheet !== null && d.sheets.length === 1 ? '<p class="err">This is the only page — the revision will remain without a drawing.</p>' : ''}
       <p class="small">This cannot be undone from the portal (only by restoring a backup). To confirm, type the drawing id <code>${esc(d.id)}</code>:</p>
-      <input name="confirm" autocomplete="off" placeholder="${esc(d.id)}" style="width:100%">
+      <input name="confirm" autocomplete="off" spellcheck="false" placeholder="Type the drawing id here" style="width:100%">
+      <div id="delhint" class="small muted" style="margin-top:4px">✗ Not typed yet</div>
       <label class="small" style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" name="sure" value="1"> I understand this deletes the drawing permanently</label>
     </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad" id="delgo" disabled>Delete permanently</button></div></form>`, async f => {
-      const r = await api(`/api/admin/assemblies/${encodeURIComponent(d.id)}/delete`, { body: { confirm: f.confirm.trim(), ...(sheet !== null ? { sheet } : {}) } });
+      const r = await api(`/api/admin/assemblies/${encodeURIComponent(d.id)}/delete`, { body: { confirm: d.id, ...(sheet !== null ? { sheet } : {}) } });
       CATALOG = await api('/api/catalog'); toast('Deleted: ' + r.deleted); adminDrawingList(head);
     });
-    const form = $('#modal form'), check = () => { $('#delgo').disabled = !(form.confirm.value.trim() === d.id && form.sure.checked); };
-    form.confirm.oninput = check; form.sure.onchange = check;
+    const form = $('#modal form'), norm = v => String(v || '').toLowerCase().replace(/rev\.?/g, '_').replace(/[\s_\-]+/g, '_').replace(/^_|_$/g, '');
+    const ok = () => norm(form.confirm.value) === norm(d.id);
+    const check = () => {
+      const idOk = ok(), h = $('#delhint');
+      h.textContent = !form.confirm.value.trim() ? '✗ Not typed yet' : idOk ? '✓ Id matches' : '✗ Does not match ' + d.id;
+      h.style.color = idOk ? '#15803d' : '#b91c1c';
+      $('#delgo').disabled = !(idOk && form.sure.checked);
+    };
+    ['input', 'keyup', 'change', 'paste'].forEach(ev => form.addEventListener(ev, () => setTimeout(check, 0)));
+    form.confirm.focus();
+  };
+}
+
+/* ---------------- Picture list (part pictures / icons) ----------------
+ * All parts sorted by part number with their picture. Admin can add, replace or delete;
+ * deleting asks for an extra confirmation (type the part number + tick the box). */
+async function adminPictureList(head) {
+  const parts = (await api('/api/admin/parts')).sort((a, b) => String(a.partNo).localeCompare(String(b.partNo), 'en', { numeric: true }));
+  const admin = can('admin');
+  let q = '', show = 'all';
+  const rows = () => parts.filter(p => (show === 'all' || (show === 'with') === !!p.image) && (!q || `${p.partNo} ${p.description}`.toLowerCase().includes(q)));
+  const render = () => {
+    const r = rows();
+    $('#pcount').textContent = `${r.length} shown · ${parts.filter(p => p.image).length} of ${parts.length} parts have a picture`;
+    $('#ptb').innerHTML = r.map(p => `<tr>
+      <td class="pcell">${p.image ? `<img class="plimg" src="${p.image}" alt="" data-act="part" data-pn="${esc(p.partNo)}" title="Click for details">` : '<span class="plimg ph">⚙</span>'}</td>
+      <td><b>${esc(p.partNo)}</b></td><td>${esc(p.description)}</td>
+      <td>${p.image ? '<span class="badge b-ok">picture</span>' : '<span class="badge b-warn">missing</span>'}</td>
+      <td class="num">${p.usedIn}</td>
+      <td class="nowrap">${admin ? `<button class="btn sm" data-padd="${esc(p.partNo)}">📷 ${p.image ? 'Replace' : 'Add'}</button>${p.image ? ` <button class="btn sm bad" data-pdel="${esc(p.partNo)}" title="Delete picture">🗑</button>` : ''}` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No parts match.</td></tr>';
+  };
+  $('#view').innerHTML = `<div class="card">${head}
+    <div class="toolbar"><input id="plq" class="grow" placeholder="Filter by part number or description…">
+      <select id="pls"><option value="all">All parts</option><option value="with">With picture</option><option value="without">Without picture</option></select>
+      <span id="pcount" class="muted small"></span></div>
+    ${admin ? '<p class="muted small">Add or replace a picture per part here, or upload many at once in “⬆ Upload drawings &amp; pictures” (file name = part number, e.g. 1010010380.png).</p>' : ''}
+    <div style="max-height:68vh;overflow:auto"><table class="plist"><thead><tr><th>Picture</th><th>Part no.</th><th>Description</th><th>Status</th><th class="num">Used in</th><th></th></tr></thead><tbody id="ptb"></tbody></table></div></div>`;
+  render();
+  $('#plq').oninput = e => { q = e.target.value.toLowerCase().trim(); render(); };
+  $('#pls').onchange = e => { show = e.target.value; render(); };
+  const reload = () => adminPictureList(head);
+  $('#view').onclick = e => {
+    if (!admin) return;
+    const add = e.target.closest('[data-padd]'), del = e.target.closest('[data-pdel]');
+    if (add) { e.preventDefault(); pickPicture(add.dataset.padd, reload); }
+    if (del) {
+      e.preventDefault();
+      const p = parts.find(x => x.partNo === del.dataset.pdel);
+      modal(`<form><div class="mh">⚠ Delete picture</div><div class="mb">
+        <div style="display:flex;gap:14px;align-items:center"><img src="${p.image}" alt="" style="max-width:120px;max-height:90px;border:1px solid #ddd;border-radius:6px">
+        <p>You are about to delete the picture of <b>${esc(p.partNo)}</b> — ${esc(p.description)}.</p></div>
+        <p class="small">To confirm, type the part number <code>${esc(p.partNo)}</code>:</p>
+        <input name="confirm" autocomplete="off" spellcheck="false" placeholder="Type the part number here" style="width:100%">
+        <div id="delhint" class="small muted" style="margin-top:4px">✗ Not typed yet</div>
+        <label class="small" style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" name="sure" value="1"> I understand this deletes the picture</label>
+      </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad" id="delgo" disabled>Delete picture</button></div></form>`, async () => {
+        await api(`/api/admin/parts/${encodeURIComponent(p.partNo)}/image`, { body: { image: null } });
+        toast('Picture deleted: ' + p.partNo); reload();
+      });
+      const form = $('#modal form'), ok = () => form.confirm.value.replace(/\s+/g, '') === String(p.partNo);
+      const check = () => {
+        const idOk = ok(), h = $('#delhint');
+        h.textContent = !form.confirm.value.trim() ? '✗ Not typed yet' : idOk ? '✓ Part number matches' : '✗ Does not match ' + p.partNo;
+        h.style.color = idOk ? '#15803d' : '#b91c1c';
+        $('#delgo').disabled = !(idOk && form.sure.checked);
+      };
+      ['input', 'keyup', 'change', 'paste'].forEach(ev => form.addEventListener(ev, () => setTimeout(check, 0)));
+      form.confirm.focus();
+    }
   };
 }
 
