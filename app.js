@@ -1,0 +1,564 @@
+'use strict';
+/* =========================================================
+   Spare Parts Portal — web client (single-page app, no dependencies)
+   ========================================================= */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let ME = null, SETTINGS = null, CUSTOMER = null, CATALOG = null;
+const money = n => (n == null ? '—' : (+n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (SETTINGS?.currency || ''));
+const fdate = d => d ? new Date(d).toLocaleDateString('en-GB') : '';
+const fdt = d => d ? new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '';
+const isStaff = () => ME && ME.role !== 'customer';
+const can = (...r) => ME && r.includes(ME.role);
+const ROLE = { admin: 'Administrator', sales: 'Sales', warehouse: 'Warehouse', accounting: 'Accounting', customer: 'Customer' };
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+async function api(path, opts = {}) {
+  if (window.LocalAPI) { try { return await window.LocalAPI.call(path, opts); } catch (e) { if (e.status === 401 && path !== '/api/login') showLogin(); throw e; } }
+  const r = await fetch(path, { method: opts.method || (opts.body ? 'POST' : 'GET'), headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'portal' }, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('Session expired'); }
+  const data = r.headers.get('content-type')?.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.error || 'Error');
+  return data;
+}
+
+/* ---------------- Order workflow ---------------- */
+const FLOW = ['request', 'quoted', 'accepted', 'picking', 'shipped', 'invoiced', 'paid'];
+const ST = {
+  request: ['Request received', 'b-info'], quoted: ['Quoted', 'b-warn'], accepted: ['Accepted', 'b-info'], picking: ['Picking', 'b-warn'],
+  shipped: ['Shipped', 'b-ok'], invoiced: ['Invoiced', 'b-ok'], paid: ['Paid', 'b-gray'], cancelled: ['Cancelled', 'b-bad'],
+};
+const badge = s => `<span class="badge ${ST[s]?.[1] || ''}">${esc(ST[s]?.[0] || s)}</span>`;
+const avail = p => p.availability === 'in_stock' ? '<span class="badge b-ok">In stock</span>' : `<span class="badge b-warn">On order · ${p.leadDays} days</span>`;
+
+/* ---------------- Cart (per user, kept in the browser) ---------------- */
+const cartKey = () => 'cart.' + ME.id;
+const getCart = () => { try { return JSON.parse(localStorage.getItem(cartKey())) || {}; } catch { return {}; } };
+const setCart = c => { localStorage.setItem(cartKey(), JSON.stringify(c)); renderNav(); };
+function addToCart(partNo, qty = 1) { const c = getCart(); c[partNo] = (c[partNo] || 0) + qty; setCart(c); toast(`Added ${partNo} to the order`); }
+
+/* ---------------- Sign in ---------------- */
+function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
+$('#login-form').addEventListener('submit', async e => {
+  e.preventDefault(); const f = new FormData(e.target);
+  try { await api('/api/login', { body: { email: f.get('email'), password: f.get('password') } }); e.target.reset(); $('#login-err').textContent = ''; boot(); }
+  catch (er) { $('#login-err').textContent = er.message; }
+});
+$('#logout').onclick = async () => { await api('/api/logout', { method: 'POST', body: {} }).catch(() => { }); ME = null; location.hash = ''; showLogin(); };
+$('#gsearch').addEventListener('submit', e => { e.preventDefault(); location.hash = '#/search?q=' + encodeURIComponent($('#gq').value.trim()); });
+
+async function boot() {
+  try { const r = await api('/api/me'); ME = r.user; SETTINGS = r.settings; CUSTOMER = r.customer; } catch { return showLogin(); }
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#company').textContent = SETTINGS.company; $('#uname').textContent = `${ME.name}${ME.customerName ? ' · ' + ME.customerName : ''}`;
+  CATALOG = await api('/api/catalog');
+  renderNav(); route();
+}
+
+/* ---------------- Navigation ---------------- */
+function renderNav() {
+  if (!ME) return;
+  const n = Object.keys(getCart()).length;
+  const items = [
+    ['catalog', 'Catalogue', true],
+    ['cart', `Current order${n ? `<span class="count">${n}</span>` : ''}`, can('customer', 'sales', 'admin')],
+    ['orders', ME.role === 'customer' ? 'My orders' : 'Orders', true],
+    ['warehouse', 'Warehouse', can('warehouse', 'admin')],
+    ['accounting', 'Accounting', can('accounting', 'admin')],
+    ['admin', 'Administration', isStaff()],
+  ];
+  const cur = location.hash.split(/[/?]/)[1] || 'catalog';
+  $('#nav').innerHTML = items.filter(i => i[2]).map(([k, l]) => `<a href="#/${k}" class="${cur === k || (cur === 'order' && k === 'orders') ? 'active' : ''}">${l}</a>`).join('');
+}
+window.addEventListener('hashchange', () => { renderNav(); route(); });
+function route() {
+  if (!ME) return;
+  const [p, qs] = location.hash.slice(2).split('?'); const parts = p.split('/'); const q = new URLSearchParams(qs || '');
+  const R = {
+    catalog: () => viewCatalog(parts[1], q.get('pos'), +q.get('sheet') || 0), search: () => viewSearch(q.get('q') || ''), cart: viewCart,
+    orders: () => viewOrders(q.get('status')), order: () => viewOrder(parts[1]), warehouse: () => viewOrders('accepted,picking', 'Warehouse — orders to pick and ship'),
+    accounting: viewAccounting, admin: () => viewAdmin(parts[1]), account: viewAccount,
+  };
+  $('#view').classList.toggle('wide', !R[parts[0]] || parts[0] === 'catalog');
+  (R[parts[0]] || R.catalog)().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
+}
+
+/* =========================================================
+   CATALOGUE — structure tree + interactive drawing + parts list
+   ========================================================= */
+let CUR_ASM = null, SEL_POS = null;
+async function viewCatalog(asmId, pos, sheetIdx) {
+  const myMachines = new Set((CUSTOMER?.machines || []).map(m => m.machineId));
+  if (!asmId) asmId = CATALOG[0].overviewId;
+  const tree = CATALOG.map(m => `<details open>
+      <summary>${esc(m.name)} ${myMachines.has(m.id) ? '<span class="mine">● my machine</span>' : ''}</summary>
+      <a href="#/catalog/${m.overviewId}" class="${m.overviewId === asmId ? 'active' : ''}"><b>Complete machine</b></a>
+      ${m.assemblies.map(a => `<a href="#/catalog/${a.id}" class="${a.id === asmId ? 'active' : ''}">${esc(a.title)} <span class="muted small">${a.number}</span></a>`).join('')}
+    </details>`).join('');
+  const a = CUR_ASM = await api('/api/assemblies/' + asmId);
+  const m = CATALOG.find(x => x.id === a.machineId);
+  const staff = isStaff(), buy = can('customer', 'sales', 'admin');
+  const sheets = a.sheets || [];
+  sheetIdx = Math.min(sheetIdx, Math.max(0, sheets.length - 1));
+  const parents = (a.usedIn || []).map(p => `<a href="#/catalog/${p.id}">${esc(p.title)}</a> ›`).join(' ');
+  SEL_POS = null;
+  $('#view').innerHTML = `<div class="viewer" id="viewer">
+    <div class="gutter outer" data-g="left" title="Drag to resize · double-click to reset"></div>
+    <aside class="tree"><h4>Structure</h4>${tree}</aside>
+    <div class="gutter" data-g="tree" title="Drag to resize · double-click to reset"></div>
+    <section class="right">
+      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span>
+        ${sheets.length > 1 ? `<span class="sheets">${sheets.map((s, i) => `<a href="#/catalog/${a.id}?sheet=${i}" class="${i === sheetIdx ? 'active' : ''}">Sheet ${i + 1}</a>`).join('')}</span>` : ''}
+        <span style="flex:1"></span><span class="muted small">Parts book p. ${(a.pages || []).join(', ')}</span><button class="btn sm noprint" data-act="print">🖨 Print</button></div>
+      <div class="draw" id="draw"></div>
+    </section>
+    <div class="gutter" data-g="bom" title="Drag to resize · double-click to reset"></div>
+    <section class="bompanel"><div class="bomhead">Parts list <span class="muted small">(${a.items.length} lines)</span></div>
+      <div class="bom"><table class="rcols">${bomHead(staff)}
+        <tbody>${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td>
+          <td>${i.subAssembly ? `<a href="#/catalog/${i.subAssembly.id}">📂 ${esc(i.part.description)} ›</a>` : esc(i.part.description)}</td><td class="num">${i.qty}</td>
+          ${staff ? `<td class="num">${money(i.part.cost)}</td><td class="num">${money(i.part.listPrice)}</td><td class="num">${i.part.stock}</td><td>${esc(i.part.location)}</td>` : `<td class="num">${money(i.part.yourPrice)}</td>`}
+          <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    </section>
+    <div class="gutter outer" data-g="right" title="Drag to resize · double-click to reset"></div></div>`;
+  initGutters($('#viewer')); initColResize($('.bom table')); initBalloonTips($('#draw'), a.items);
+  const asmPos = new Set(a.items.filter(i => i.subAssembly).map(i => i.pos));
+  if (sheets[sheetIdx]) drawSheet($('#draw'), sheets[sheetIdx], { asmPos, onPick: p => { const it = a.items.find(i => i.pos === p && i.subAssembly); selectPos(p, true); if (it) setTimeout(() => location.hash = '#/catalog/' + it.subAssembly.id, 350); } });
+  else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing for this assembly yet.</p>';
+  $$('.bom tr[data-pos]').forEach(tr => {
+    tr.addEventListener('mouseenter', () => highlight(+tr.dataset.pos));
+    tr.addEventListener('mouseleave', () => highlight(SEL_POS));
+    tr.addEventListener('click', e => { if (!e.target.closest('button,a')) selectPos(+tr.dataset.pos, false); });
+  });
+  if (pos) setTimeout(() => selectPos(+pos, true), 60);
+}
+function selectPos(pos, scroll) {
+  SEL_POS = pos; highlight(pos);
+  $$('.bom tr').forEach(tr => tr.classList.toggle('sel', +tr.dataset.pos === pos));
+  const tr = $(`.bom tr[data-pos="${pos}"]`);
+  if (tr && scroll) tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function highlight(pos) { $$('#draw .hs').forEach(el => el.classList.toggle('on', +el.dataset.pos === pos)); }
+
+/* ---- Drawing sheet (exported from the parts book / CAD) with clickable balloons ---- */
+/* resizable columns (Structure | Drawing | Parts list), widths remembered in localStorage */
+const LAYOUT_KEY = 'sp-layout-v1', LAYOUT_DEF = { tree: 280, bom: 560, left: 0, right: 0 };
+function initGutters(v) {
+  if (!v) return;
+  let L; try { L = { ...LAYOUT_DEF, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') }; } catch { L = { ...LAYOUT_DEF }; }
+  const apply = () => { v.style.setProperty('--tw', L.tree + 'px'); v.style.setProperty('--bw', L.bom + 'px'); v.style.marginLeft = L.left + 'px'; v.style.marginRight = L.right + 'px'; };
+  const save = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(L)); } catch {} };
+  apply();
+  v.querySelectorAll('.gutter').forEach(g => {
+    g.addEventListener('pointerdown', e => {
+      e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('drag'); document.body.classList.add('resizing');
+      const move = ev => {
+        const r = v.getBoundingClientRect(), minDraw = 320, host = v.parentElement.getBoundingClientRect(), pad = 16;
+        const room = w => w - L.tree - L.bom - 40 >= minDraw;  // keep the drawing at least minDraw wide
+        if (g.dataset.g === 'left') { const m = Math.max(0, Math.round(ev.clientX - host.left - pad)); if (m <= L.left || room(r.right - host.left - pad - m)) L.left = m; }
+        else if (g.dataset.g === 'right') { const m = Math.max(0, Math.round(host.right - pad - ev.clientX)); if (m <= L.right || room(host.right - pad - m - r.left)) L.right = m; }
+        else if (g.dataset.g === 'tree') L.tree = Math.round(Math.max(150, Math.min(ev.clientX - r.left, r.width - L.bom - minDraw)));
+        else L.bom = Math.round(Math.max(260, Math.min(r.right - ev.clientX, r.width - L.tree - minDraw)));
+        apply();
+      };
+      const up = () => { g.removeEventListener('pointermove', move); g.classList.remove('drag'); document.body.classList.remove('resizing'); save(); };
+      g.addEventListener('pointermove', move); g.addEventListener('pointerup', up, { once: true }); g.addEventListener('pointercancel', up, { once: true });
+    });
+    g.addEventListener('dblclick', () => { L[g.dataset.g] = LAYOUT_DEF[g.dataset.g]; apply(); save(); });
+  });
+}
+
+/* hover a balloon → small preview (picture + part no. + description) just above the mouse */
+function initBalloonTips(host, items) {
+  if (!host) return;
+  let tip = $('#hstip'); if (!tip) { tip = document.createElement('div'); tip.id = 'hstip'; tip.hidden = true; document.body.appendChild(tip); }
+  tip.hidden = true;
+  const byPos = new Map(); items.forEach(i => { if (!byPos.has(i.pos)) byPos.set(i.pos, []); byPos.get(i.pos).push(i); });
+  let cur = null;
+  host.addEventListener('mousemove', e => {
+    const g = e.target.closest?.('.hs');
+    if (!g || document.body.classList.contains('resizing')) { tip.hidden = true; cur = null; return; }
+    if (cur !== g) {
+      cur = g; const list = byPos.get(+g.dataset.pos) || byPos.get(g.dataset.pos) || [];
+      const pic = list.find(i => i.part?.image)?.part.image;
+      tip.innerHTML = (pic ? `<img src="${pic}" alt="">` : '') + list.map(i => `<div><b>${esc(i.partNo)}</b> · ${esc(i.part?.description || '')}${i.subAssembly ? ' 📂' : ''}</div>`).join('') || `<div>Pos. ${esc(g.dataset.pos)}</div>`;
+    }
+    tip.style.left = e.clientX + 'px'; tip.style.top = e.clientY + 'px'; tip.hidden = false;
+  });
+  host.addEventListener('mouseleave', () => { tip.hidden = true; cur = null; });
+}
+window.addEventListener('hashchange', () => { const t = $('#hstip'); if (t) t.hidden = true; });
+
+/* parts-list columns: [key, label, default width, numeric] — widths resizable and remembered */
+const COLS_KEY = 'sp-cols-v1';
+function bomCols(staff) {
+  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 112], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
+    ...(staff ? [['cost', 'Cost', 105, 1], ['list', 'List price', 110, 1], ['stock', 'Stock', 64, 1], ['loc', 'Location', 86]] : [['price', 'Your price', 110, 1]]),
+    ['avail', 'Availability', 130], ['add', '', 86]];
+}
+function bomHead(staff) {
+  let W = {}; try { W = JSON.parse(localStorage.getItem(COLS_KEY) || '{}'); } catch {}
+  const cols = bomCols(staff);
+  return `<colgroup>${cols.map(([k, , w]) => `<col data-col="${k}" style="width:${W[k] || w}px">`).join('')}</colgroup>
+    <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}">${l}<span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
+}
+function initColResize(t) {
+  if (!t) return;
+  const fit = () => { t.style.width = [...t.querySelectorAll('col')].reduce((s, c) => s + parseFloat(c.style.width), 0) + 'px'; };
+  const save = () => { let W = {}; try { W = JSON.parse(localStorage.getItem(COLS_KEY) || '{}'); } catch {}
+    t.querySelectorAll('col').forEach(c => W[c.dataset.col] = parseFloat(c.style.width)); try { localStorage.setItem(COLS_KEY, JSON.stringify(W)); } catch {} };
+  fit();
+  t.querySelectorAll('.colrs').forEach(h => {
+    const col = t.querySelector(`col[data-col="${h.dataset.col}"]`);
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId); h.classList.add('drag'); document.body.classList.add('resizing');
+      const x0 = e.clientX, w0 = parseFloat(col.style.width);
+      const move = ev => { col.style.width = Math.max(36, Math.round(w0 + ev.clientX - x0)) + 'px'; fit(); };
+      const up = () => { h.removeEventListener('pointermove', move); h.classList.remove('drag'); document.body.classList.remove('resizing'); save(); };
+      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up, { once: true }); h.addEventListener('pointercancel', up, { once: true });
+    });
+    h.addEventListener('dblclick', e => { e.stopPropagation(); const d = bomCols(true).concat(bomCols(false)).find(c => c[0] === h.dataset.col); col.style.width = d[2] + 'px'; fit(); save(); });
+  });
+}
+
+function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
+  const W = 1000, H = Math.round(1000 * sheet.h / sheet.w);
+  const img = sheet.rotate === 90
+    ? `<image href="${esc(sheet.image)}" x="0" y="0" width="${H}" height="${W}" transform="translate(${W},0) rotate(90)"/>`
+    : `<image href="${esc(sheet.image)}" x="0" y="0" width="${W}" height="${H}"/>`;
+  const hs = (sheet.hotspots || []).map(h => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}" data-pos="${h.pos}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/></g>`).join('');
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${hs}</svg>
+    <div class="zoom noprint"><button data-z="1.3" title="Zoom in">+</button><button data-z="0.77" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button></div>
+    <div class="hint noprint">${editMode ? 'Pick a position in the list, then click its balloon on the drawing' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
+  const svg = $('svg', host); let vb = [0, 0, W, H];
+  const setVB = () => svg.setAttribute('viewBox', vb.join(' '));
+  const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const ox = (r.width * s - vb[2]) / 2, oy = (r.height * s - vb[3]) / 2; return [vb[0] + (cx - r.left) * s - ox, vb[1] + (cy - r.top) * s - oy]; };
+  const zoom = (f, cx, cy) => { if (!f) { vb = [0, 0, W, H]; return setVB(); } const r = svg.getBoundingClientRect(); const [px, py] = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2); const nw = Math.min(W * 1.5, Math.max(60, vb[2] / f)); const k = nw / vb[2]; vb = [px - (px - vb[0]) * k, py - (py - vb[1]) * k, nw, vb[3] * k]; setVB(); };
+  svg.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
+  $$('.zoom button', host).forEach(b => b.onclick = () => zoom(+b.dataset.z));
+  let drag = null, moved = false;
+  svg.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, vb: [...vb] }; moved = false; });
+  const onMove = e => { if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s; if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; svg.classList.add('panning'); } vb = [drag.vb[0] - dx, drag.vb[1] - dy, vb[2], vb[3]]; setVB(); };
+  const onUp = () => { drag = null; svg.classList.remove('panning'); };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+  svg.addEventListener('click', e => {
+    if (moved) return;
+    if (editMode) { const [x, y] = toSvg(e.clientX, e.clientY); return editMode(+(x / W).toFixed(4), +(y / H).toFixed(4)); }
+    const g = e.target.closest('[data-pos]'); if (g && onPick) onPick(+g.dataset.pos);
+  });
+  svg.addEventListener('mouseover', e => { const g = e.target.closest('[data-pos]'); if (g && !editMode) highlight(+g.dataset.pos); });
+  svg.addEventListener('mouseout', () => { if (!editMode) highlight(SEL_POS); });
+}
+
+/* ---------------- Part details (modal) ---------------- */
+/* ---------------- Part pictures ---------------- */
+function thumb(i) {
+  const p = i.part || {}, admin = ME?.role === 'admin';
+  if (p.image) return `<img class="thumb" src="${p.image}" alt="" data-act="part" data-pn="${esc(i.partNo)}" title="Click for details">`;
+  return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Upload picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
+}
+function pickPicture(pn, after) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const img = await createImageBitmap(f), s = Math.min(1, 600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      await api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: c.toDataURL('image/jpeg', 0.85) } });
+      toast('Picture saved'); after ? after() : route();
+    } catch (er) { toast(er.message || 'Could not read the picture'); }
+  };
+  inp.click();
+}
+
+async function showPart(pn) {
+  const p = await api('/api/parts/' + pn), admin = ME?.role === 'admin';
+  modal(`<div class="mh">${esc(p.partNo)} — ${esc(p.description)}</div><div class="mb">
+    <div class="partpic">${p.image ? `<img src="${p.image}" alt="">` : '<div class="ph">⚙<div class="muted small">No picture yet</div></div>'}
+      ${admin ? `<div class="noprint"><button type="button" class="btn sm" data-act="picup" data-pn="${esc(p.partNo)}" data-reopen="1">📷 ${p.image ? 'Replace' : 'Upload'} picture</button>${p.image ? ` <button type="button" class="btn sm" data-act="picdel" data-pn="${esc(p.partNo)}">Remove</button>` : ''}</div>` : ''}</div>
+    <div class="grid3">
+      <div><div class="muted small">${isStaff() ? 'List price' : 'Your price'}</div><b>${money(isStaff() ? p.listPrice : p.yourPrice)}</b>${!isStaff() && p.discount ? `<div class="muted small">List ${money(p.listPrice)} · −${p.discount}%</div>` : ''}</div>
+      <div><div class="muted small">Availability</div>${avail(p)}</div>
+      <div><div class="muted small">Unit</div>${esc(p.unit)}</div>
+      ${isStaff() ? `<div><div class="muted small">Cost</div><b>${money(p.cost)}</b> <span class="muted small">margin ${p.marginPct}%</span></div><div><div class="muted small">Stock / min.</div>${p.stock} / ${p.minStock}</div><div><div class="muted small">Location · Supplier</div>${esc(p.location)} · ${esc(p.supplier)} (${p.leadDaysSupplier} d)</div>` : ''}
+    </div>
+    <h3 style="margin:18px 0 8px">Where used</h3>
+    <table><tr><th>Machine</th><th>Assembly</th><th>Pos.</th></tr>${p.whereUsed.map(w => `<tr class="click" data-go="#/catalog/${w.assemblyId}?pos=${w.pos[0]}"><td>${esc(CATALOG.find(m => m.id === w.machineId)?.name)}</td><td>${esc(w.title)} <span class="muted small">${w.number}</span></td><td>${w.pos.join(', ')}</td></tr>`).join('')}</table>
+  </div><div class="mf"><button class="btn" data-act="close">Close</button>${can('customer', 'sales', 'admin') ? `<button class="btn pri" data-act="add" data-pn="${p.partNo}">🛒 Add to order</button>` : ''}</div>`);
+}
+
+/* ---------------- Search ---------------- */
+async function viewSearch(q) {
+  $('#gq').value = q;
+  const r = q.length >= 2 ? await api('/api/search?q=' + encodeURIComponent(q)) : [];
+  $('#view').innerHTML = `<div class="card"><h2>Results for “${esc(q)}” <span class="muted small">${r.length} parts</span></h2>
+    ${r.length ? `<table><thead><tr><th>Part no.</th><th>Description</th><th>Where used</th><th class="num">${isStaff() ? 'List price' : 'Your price'}</th>${isStaff() ? '<th class="num">Stock</th>' : ''}<th>Availability</th><th></th></tr></thead><tbody>
+    ${r.map(p => `<tr><td><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a></td><td>${esc(p.description)}</td>
+      <td class="small">${p.whereUsed.map(w => `<a href="#/catalog/${w.assemblyId}?pos=${w.pos[0]}">${esc(w.title)} (pos. ${w.pos.join(', ')})</a>`).join('<br>')}</td>
+      <td class="num">${money(isStaff() ? p.listPrice : p.yourPrice)}</td>${isStaff() ? `<td class="num">${p.stock}</td>` : ''}<td>${avail(p)}</td>
+      <td>${can('customer', 'sales', 'admin') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">No results. Try a part number, part of a description (e.g. “bearing 6205”, “gearbox”, “nut M10”) or an assembly name.</p>'}</div>`;
+}
+
+/* ---------------- Cart / new order ---------------- */
+async function viewCart() {
+  const cart = getCart(); const pns = Object.keys(cart);
+  const parts = await Promise.all(pns.map(pn => api('/api/parts/' + pn).catch(() => null)));
+  const customers = can('sales', 'admin') ? await api('/api/admin/customers') : [];
+  const lines = parts.filter(Boolean).map(p => ({ p, qty: cart[p.partNo] }));
+  const price = p => isStaff() ? p.listPrice : p.yourPrice;
+  const total = lines.reduce((s, l) => s + l.qty * price(l.p), 0);
+  const myMach = CUSTOMER?.machines || [];
+  $('#view').innerHTML = `<div class="grid2"><div class="card"><h2>Current order</h2>
+    ${lines.length ? `<table><thead><tr><th>Part no.</th><th>Description</th><th>Availability</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Total</th><th></th></tr></thead><tbody>
+    ${lines.map(l => `<tr><td>${l.p.partNo}</td><td>${esc(l.p.description)}</td><td>${avail(l.p)}</td><td class="num"><input type="number" min="1" class="qty" value="${l.qty}" data-cartqty="${l.p.partNo}"></td><td class="num">${money(price(l.p))}</td><td class="num">${money(l.qty * price(l.p))}</td><td><button class="btn sm bad" data-act="cartdel" data-pn="${l.p.partNo}">✕</button></td></tr>`).join('')}
+    <tr><td colspan="5" class="num"><b>Net total (excl. VAT and freight)</b></td><td class="num"><b>${money(total)}</b></td><td></td></tr></tbody></table>
+    <p class="muted small">${isStaff() ? 'List prices: the customer discount is applied when the order is created.' : 'Prices include your customer discount. Sales will confirm the final price, freight and delivery time in the quotation.'}</p>`
+      : '<p class="muted">The order is empty. Find parts in the <a href="#/catalog">catalogue</a>.</p>'}
+  </div><div class="card"><h3>Send request</h3><form id="cartform" class="form">
+    ${can('sales', 'admin') ? `<label class="full">Customer<select name="customerId" required><option value="">— choose —</option>${customers.map(c => `<option value="${c.id}">${esc(c.name)} (−${c.discount}%)</option>`).join('')}</select></label>` : ''}
+    <label class="full">Machine / serial no.${myMach.length ? `<select name="machineSerial"><option value="">—</option>${myMach.map(m => `<option>${esc(m.serial)}</option>`).join('')}</select>` : '<input name="machineSerial" placeholder="Optional">'}</label>
+    <label class="full">Your reference<input name="reference" placeholder="Purchase order no., breakdown…"></label>
+    <label class="full">Comments<textarea name="notes" placeholder="Urgency, delivery address…"></textarea></label>
+    <button class="btn pri full" ${lines.length ? '' : 'disabled'}>Send order request</button></form></div></div>`;
+  $$('[data-cartqty]').forEach(i => i.onchange = () => { const c = getCart(); c[i.dataset.cartqty] = Math.max(1, +i.value || 1); setCart(c); viewCart(); });
+  $('#cartform').onsubmit = async e => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    const o = await api('/api/orders', { body: { ...f, lines: lines.map(l => ({ partNo: l.p.partNo, qty: l.qty })) } }).catch(er => toast(er.message));
+    if (o) { setCart({}); toast('Request sent: ' + o.number); location.hash = '#/order/' + o.id; }
+  };
+}
+
+/* ---------------- Order list ---------------- */
+async function viewOrders(status, title) {
+  const list = await api('/api/orders' + (status ? '?status=' + status : ''));
+  const staff = isStaff();
+  $('#view').innerHTML = `<div class="card"><div class="toolbar"><h2 class="grow" style="margin:0">${esc(title || (staff ? 'Orders' : 'My orders'))}</h2>
+    <select id="stf"><option value="">All statuses</option>${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>
+    <table><thead><tr><th>Order</th><th>Date</th>${staff ? '<th>Customer</th>' : ''}<th>Reference</th><th>Status</th><th class="num">Net</th>${staff ? '<th class="num">Margin</th>' : ''}<th>Next step</th></tr></thead><tbody>
+    ${list.map(o => `<tr class="click" data-go="#/order/${o.id}"><td><b>${o.number}</b></td><td>${fdate(o.createdAt)}</td>${staff ? `<td>${esc(o.customerName)}</td>` : ''}<td>${esc(o.reference)}</td><td>${badge(o.status)}</td><td class="num">${money(o.totals.net)}</td>${staff ? `<td class="num">${o.totals.net ? Math.round(o.totals.margin / o.totals.net * 100) : 0}%</td>` : ''}<td class="small muted">${nextStep(o)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No orders.</td></tr>'}
+    </tbody></table></div>`;
+  $('#stf').onchange = e => location.hash = '#/orders' + (e.target.value ? '?status=' + e.target.value : '');
+}
+function nextStep(o) {
+  return { request: 'Sales: prepare quotation', quoted: 'Customer: accept quotation', accepted: 'Warehouse: pick', picking: 'Warehouse: ship', shipped: 'Accounting: invoice', invoiced: 'Accounting: record payment', paid: 'Closed', cancelled: '—' }[o.status];
+}
+
+/* ---------------- Order details: the full workflow ---------------- */
+async function viewOrder(id) {
+  const o = await api('/api/orders/' + id);
+  const staff = isStaff();
+  const editLines = can('sales', 'admin') && ['request', 'quoted'].includes(o.status);
+  const idx = FLOW.indexOf(o.status);
+  const steps = o.status === 'cancelled' ? '<div class="badge b-bad">Order cancelled</div>' : `<div class="steps">${FLOW.map((s, i) => `<div class="step ${i < idx ? 'done' : i === idx ? 'cur done' : ''}">${ST[s][0]}</div>`).join('')}</div>`;
+  const lineNet = l => l.qty * l.unitPrice * (1 - (l.discount || 0) / 100);
+  const rows = o.lines.map((l, i) => `<tr data-i="${i}"><td>${l.partNo}</td><td>${esc(l.description)}</td>
+    ${staff ? `<td class="num">${l.stock ?? ''}</td><td>${esc(l.location || '')}</td>` : ''}
+    <td class="num">${editLines ? `<input type="number" min="1" class="qty" data-f="qty" value="${l.qty}">` : l.qty}</td>
+    <td class="num">${editLines ? `<input type="number" step="0.01" min="0" style="width:100px" data-f="unitPrice" value="${l.unitPrice}">` : money(l.unitPrice)}</td>
+    <td class="num">${editLines ? `<input type="number" min="0" max="100" class="qty" data-f="discount" value="${l.discount}">` : (l.discount || 0) + '%'}</td>
+    <td class="num">${money(lineNet(l))}</td>
+    ${staff ? `<td class="num">${money(l.qty * l.unitCost)}</td><td class="num">${lineNet(l) ? Math.round((lineNet(l) - l.qty * l.unitCost) / lineNet(l) * 100) : 0}%</td>` : ''}
+    ${editLines ? `<td><button class="btn sm bad" data-act="ldel" data-i="${i}">✕</button></td>` : ''}</tr>`).join('');
+  const t = o.totals, freight = o.shipping?.freightPrice ?? o.freightQuote;
+  const act = actionsFor(o);
+  $('#view').innerHTML = `<div class="card"><div class="toolbar"><h2 class="grow" style="margin:0">${o.number} ${badge(o.status)}</h2>
+      <a class="btn noprint" href="#/orders">← Orders</a><button class="btn noprint" data-act="print">🖨 ${o.invoice ? 'Print invoice' : 'Print'}</button></div>
+    ${steps}
+    <div class="grid3 small"><div><span class="muted">Customer</span><br><b>${esc(o.customerName)}</b>${o.customer ? `<br>VAT ${esc(o.customer.vatNo)} · discount ${o.customer.discount}%<br>${esc(o.customer.address)}` : ''}</div>
+      <div><span class="muted">Reference · Machine</span><br>${esc(o.reference) || '—'} · ${esc(o.machineSerial) || '—'}<br><span class="muted">Created</span> ${fdt(o.createdAt)} by ${esc(o.createdByName)}${o.validUntil ? `<br><span class="muted">Quotation valid until</span> ${fdate(o.validUntil)}` : ''}</div>
+      <div>${o.shipping ? `<span class="muted">Shipment</span><br>${esc(o.shipping.carrier)} · ${esc(o.shipping.tracking)}` : ''}${o.invoice ? `<br><span class="muted">Invoice</span> <b>${o.invoice.number}</b> · ${fdate(o.invoice.date)}<br>Due ${fdate(o.invoice.dueDate)} · ${o.invoice.paidAt ? `<span class="badge b-ok">Paid ${fdate(o.invoice.paidAt)}</span>` : '<span class="badge b-warn">Awaiting payment</span>'}` : ''}</div></div>
+  </div>
+  <div class="grid2"><div class="card"><h3>Lines</h3>
+    <table id="lines"><thead><tr><th>Part no.</th><th>Description</th>${staff ? '<th class="num">Stock</th><th>Location</th>' : ''}<th class="num">Qty</th><th class="num">Price</th><th class="num">Disc.</th><th class="num">Net</th>${staff ? '<th class="num">Cost</th><th class="num">Margin</th>' : ''}${editLines ? '<th></th>' : ''}</tr></thead><tbody>${rows}</tbody></table>
+    ${editLines ? `<div class="toolbar" style="margin-top:10px"><input id="addpn" placeholder="Add part no." style="width:180px"><button class="btn sm" data-act="ladd">+ Add line</button>
+      <span class="grow"></span><label class="small muted">Freight charged <input id="frp" type="number" min="0" step="1" style="width:100px" value="${o.freightQuote ?? 250}"></label></div>` : ''}
+    <table style="margin-top:10px;max-width:400px;margin-left:auto">
+      <tr><td>Parts subtotal</td><td class="num">${money(o.lines.reduce((s, l) => s + lineNet(l), 0))}</td></tr>
+      ${freight != null ? `<tr><td>Freight</td><td class="num">${money(freight)}</td></tr>` : ''}
+      <tr><td><b>Net</b></td><td class="num"><b>${money(t.net)}</b></td></tr><tr><td>VAT ${SETTINGS.vatRate}%</td><td class="num">${money(t.vat)}</td></tr><tr><td><b>Total</b></td><td class="num"><b>${money(t.gross)}</b></td></tr>
+      ${staff ? `<tr><td class="muted">Total cost (parts + freight)</td><td class="num muted">${money(t.cost)}</td></tr><tr><td class="muted">Gross margin</td><td class="num"><b>${money(t.margin)}</b> (${t.net ? Math.round(t.margin / t.net * 100) : 0}%)</td></tr>` : ''}
+    </table></div>
+    <div><div class="card noprint"><h3>Actions</h3>${act || '<p class="muted small">Nothing for your role to do at this stage.</p>'}</div>
+      <div class="card noprint"><h3>History and messages</h3><div class="hist">${o.history.map(h => `<div>${badge(h.status)} <span class="muted small">${fdt(h.at)} · ${esc(h.byName)}</span>${h.note ? `<br>${esc(h.note)}` : ''}</div>`).join('')}</div>
+        <textarea id="note" placeholder="Write a message…" style="margin-top:10px"></textarea><button class="btn sm" data-act="note">Send message</button></div></div></div>`;
+  const doAct = async (action, extra = {}) => {
+    const r = await api(`/api/orders/${o.id}/action`, { body: { action, note: $('#anote')?.value || '', ...extra } }).catch(e => toast(e.message));
+    if (r) { toast('Done: ' + (ST[r.status]?.[0] || action)); viewOrder(o.id); }
+  };
+  const readLines = () => $$('#lines tbody tr').map((tr, i) => ({ partNo: o.lines[i].partNo, qty: +$('[data-f=qty]', tr).value, unitPrice: +$('[data-f=unitPrice]', tr).value, discount: +$('[data-f=discount]', tr).value }));
+  $('#view').onclick = async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'note') { const n = $('#note').value.trim(); if (n) doAct('note', { note: n }); }
+    if (a === 'quote') doAct('quote', { lines: readLines(), freightPrice: +$('#frp').value });
+    if (a === 'ldel') { const ls = readLines(); ls.splice(+b.dataset.i, 1); if (!ls.length) return toast('An order needs at least one line'); doAct('quote', { lines: ls, freightPrice: +$('#frp').value, note: 'Line removed' }); }
+    if (a === 'ladd') { const pn = $('#addpn').value.trim(); const p = await api('/api/parts/' + pn).catch(() => null); if (!p) return toast('Unknown part ' + pn); const ls = readLines(); ls.push({ partNo: p.partNo, qty: 1, unitPrice: p.listPrice, discount: o.customer?.discount || 0 }); doAct('quote', { lines: ls, freightPrice: +$('#frp').value, note: 'Line added: ' + p.partNo }); }
+    if (['accept', 'reject', 'cancel', 'pick', 'invoice', 'paid'].includes(a)) { if (['reject', 'cancel'].includes(a) && !confirm('Are you sure?')) return; doAct(a); }
+    if (a === 'ship') doAct('ship', { carrier: $('#carrier').value, tracking: $('#tracking').value, freightCost: +$('#fcost').value });
+  };
+}
+function actionsFor(o) {
+  const note = '<textarea id="anote" placeholder="Note (optional)"></textarea>';
+  const r = ME.role, s = o.status, A = [];
+  if (can('sales', 'admin') && ['request', 'quoted'].includes(s)) A.push(`<p class="small muted">Check quantities, prices and discounts (cost and margin are shown), add freight and send the quotation to the customer.</p>${note}<button class="btn pri wide" data-act="quote">${s === 'quoted' ? 'Update quotation' : 'Send quotation to customer'}</button>`);
+  if (s === 'quoted' && (r === 'customer' || can('sales', 'admin'))) A.push(`${r === 'customer' ? note : ''}<button class="btn ok wide" data-act="accept" style="margin-top:8px">✔ ${r === 'customer' ? 'Accept quotation and confirm order' : 'Accept on behalf of customer'}</button>${r === 'customer' ? '<button class="btn bad wide" data-act="reject" style="margin-top:6px">Reject</button>' : ''}`);
+  if (can('sales', 'admin') && ['request', 'quoted', 'accepted'].includes(s)) A.push('<button class="btn bad wide" data-act="cancel" style="margin-top:6px">Cancel order</button>');
+  if (can('warehouse', 'admin') && s === 'accepted') A.push(`<p class="small muted">Pick list: see the Stock and Location columns.</p>${note}<button class="btn pri wide" data-act="pick">Start picking</button>`);
+  if (can('warehouse', 'admin') && s === 'picking') A.push(`<div class="form"><label>Carrier<select id="carrier"><option>DHL</option><option>GLS</option><option>PostNord</option><option>Customer pick-up</option></select></label><label>Tracking no.<input id="tracking"></label><label class="full">Actual freight cost<input id="fcost" type="number" min="0" value="0"></label></div>${note}<button class="btn pri wide" data-act="ship" style="margin-top:8px">📦 Mark as shipped (deducts stock)</button>`);
+  if (can('accounting', 'admin') && s === 'shipped') A.push(`<p class="small muted">Creates the invoice with ${SETTINGS.vatRate}% VAT, due in ${SETTINGS.paymentDays} days. Cost and margin are recorded.</p>${note}<button class="btn pri wide" data-act="invoice">🧾 Create invoice</button>`);
+  if (can('accounting', 'admin') && s === 'invoiced') A.push(`${note}<button class="btn ok wide" data-act="paid">💰 Record payment received</button>`);
+  return A.join('');
+}
+
+/* ---------------- Accounting ---------------- */
+async function viewAccounting() {
+  const d = await api('/api/accounting'); const k = d.kpi;
+  const max = Math.max(1, ...d.byMonth.map(m => m.net));
+  $('#view').innerHTML = `<div class="kpis">
+    <div class="kpi"><div class="l">Invoiced (net)</div><div class="v">${money(k.net)}</div></div>
+    <div class="kpi"><div class="l">Cost of sales</div><div class="v">${money(k.cost)}</div></div>
+    <div class="kpi"><div class="l">Gross margin</div><div class="v" style="color:var(--ok)">${money(k.margin)}</div><div class="muted small">${k.net ? Math.round(k.margin / k.net * 100) : 0}% of net</div></div>
+    <div class="kpi"><div class="l">Receivables (incl. VAT)</div><div class="v" style="color:var(--warn)">${money(k.receivable)}</div></div>
+    <div class="kpi"><div class="l">Inventory value (at cost)</div><div class="v">${money(k.stockValue)}</div></div></div>
+  <div class="grid2"><div class="card"><div class="toolbar"><h3 class="grow" style="margin:0">Invoices</h3><button class="btn" data-act="expcsv">⬇ Export CSV for accounting</button></div>
+    <table><thead><tr><th>Invoice</th><th>Date</th><th>Order</th><th>Customer</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Cost</th><th class="num">Margin</th><th>Status</th></tr></thead><tbody>
+    ${d.invoices.map(i => `<tr class="click" data-go="#/order/${i.orderId}"><td><b>${i.number}</b></td><td>${fdate(i.date)}</td><td>${i.order}</td><td>${esc(i.customer)}</td><td class="num">${money(i.net)}</td><td class="num">${money(i.vat)}</td><td class="num">${money(i.cost)}</td><td class="num">${money(i.margin)}</td><td>${i.paidAt ? '<span class="badge b-ok">Paid</span>' : new Date(i.dueDate) < new Date() ? '<span class="badge b-bad">Overdue</span>' : '<span class="badge b-warn">Open</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No invoices.</td></tr>'}</tbody></table></div>
+  <div><div class="card"><h3>Sales by month</h3><div class="bars">${d.byMonth.map(m => `<div class="b"><span>${Math.round(m.net / 1000)}k</span><div style="height:${m.net / max * 110}px;background:var(--pri)"></div><span>${m.month.slice(2)}</span></div>`).join('')}</div></div>
+    <div class="card"><h3>Orders in progress (not invoiced yet)</h3><table>${d.pipeline.map(p => `<tr class="click" data-go="#/orders?status=${p.status}"><td>${badge(p.status)}</td><td class="num">${p.count}</td><td class="num">${money(p.net)}</td></tr>`).join('') || '<tr><td class="muted">Nothing pending.</td></tr>'}</table></div></div></div>`;
+}
+
+/* ---------------- Administration ---------------- */
+async function viewAdmin(tab) {
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['drawings', 'Drawings and balloons', can('admin')]].filter(t => t[2]);
+  tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
+  const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings }[tab](head);
+}
+async function adminParts(head) {
+  const parts = await api('/api/admin/parts');
+  const edit = can('admin');
+  const render = q => parts.filter(p => !q || (p.partNo + ' ' + p.description + ' ' + p.location).toLowerCase().includes(q)).map(p => `<tr class="${edit ? 'click' : ''}" data-pn="${p.partNo}"><td><b>${p.partNo}</b></td><td>${esc(p.description)}</td><td class="num">${money(p.cost)}</td><td class="num">${money(p.listPrice)}</td><td class="num">${p.listPrice ? Math.round((p.listPrice - p.cost) / p.listPrice * 100) : 0}%</td><td class="num">${p.stock <= p.minStock ? `<span class="badge ${p.stock ? 'b-warn' : 'b-bad'}">${p.stock}</span>` : p.stock}</td><td class="num">${p.minStock}</td><td>${esc(p.location)}</td><td>${esc(p.supplier)}</td><td class="num">${p.usedIn}</td></tr>`).join('');
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><input id="pq" class="grow" placeholder="Filter…"><button class="btn" data-act="pexp">⬇ Export CSV</button>${window.LocalAPI ? '<button class="btn bad" data-act="resetdemo">↺ Reset demo data</button>' : ''}${edit ? '<label class="btn">⬆ Import CSV<input type="file" id="pimp" accept=".csv" hidden></label><button class="btn pri" data-act="pnew">+ New part</button>' : ''}</div>
+    <p class="muted small">CSV (separator ; or ,): partNo; description; cost; listPrice; stock; minStock; location; supplier; leadDays — this is how prices and costs are loaded from the ERP or Excel. Prices shown in this demo are fictitious.</p>
+    <div style="max-height:65vh;overflow:auto"><table><thead><tr><th>Part no.</th><th>Description</th><th class="num">Cost</th><th class="num">List price</th><th class="num">Margin</th><th class="num">Stock</th><th class="num">Min.</th><th>Location</th><th>Supplier</th><th class="num">Assemblies</th></tr></thead><tbody id="ptb">${render('')}</tbody></table></div></div>`;
+  $('#pq').oninput = e => $('#ptb').innerHTML = render(e.target.value.toLowerCase());
+  const form = p => modal(`<form><div class="mh">${p ? 'Edit ' + p.partNo : 'New part'}</div><div class="mb form">
+    <label>Part no.<input name="partNo" value="${esc(p?.partNo)}" ${p ? 'readonly' : 'required'}></label><label>Location<input name="location" value="${esc(p?.location)}"></label>
+    <label class="full">Description<input name="description" value="${esc(p?.description)}" required></label>
+    <label>Cost<input name="cost" type="number" step="0.01" value="${p?.cost ?? 0}"></label><label>List price<input name="listPrice" type="number" step="0.01" value="${p?.listPrice ?? 0}"></label>
+    <label>Stock<input name="stock" type="number" value="${p?.stock ?? 0}"></label><label>Minimum stock<input name="minStock" type="number" value="${p?.minStock ?? 0}"></label>
+    <label>Supplier<input name="supplier" value="${esc(p?.supplier)}"></label><label>Supplier lead time (days)<input name="leadDays" type="number" value="${p?.leadDays ?? 10}"></label>
+  </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`, async f => { await api('/api/admin/parts', { body: f }); toast('Saved'); adminParts(head); });
+  $('#view').onclick = e => {
+    const b = e.target.closest('[data-act]'); const tr = e.target.closest('tr[data-pn]');
+    if (b?.dataset.act === 'pnew') form(null);
+    else if (b?.dataset.act === 'pexp') download('parts.csv', '﻿' + [['partNo', 'description', 'cost', 'listPrice', 'stock', 'minStock', 'location', 'supplier', 'leadDays'].join(';'), ...parts.map(p => [p.partNo, p.description, p.cost, p.listPrice, p.stock, p.minStock, p.location, p.supplier, p.leadDays].map(v => /[;"]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(';'))].join('\r\n'));
+    else if (tr && edit) form(parts.find(p => p.partNo === tr.dataset.pn));
+  };
+  if ($('#pimp')) $('#pimp').onchange = async e => { const t = await e.target.files[0].text(); const r = await api('/api/admin/parts/import', { body: { csv: t } }).catch(er => toast(er.message)); if (r) { toast(`${r.created} created, ${r.updated} updated`); adminParts(head); } };
+}
+async function adminCustomers(head) {
+  const cs = await api('/api/admin/customers');
+  const edit = can('admin', 'sales');
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><span class="grow"></span>${edit ? '<button class="btn pri" data-act="cnew">+ New customer</button>' : ''}</div>
+    <table><thead><tr><th>ID</th><th>Name</th><th>VAT no.</th><th>Country</th><th>Email</th><th class="num">Discount</th><th>Machines</th></tr></thead><tbody>
+    ${cs.map(c => `<tr class="${edit ? 'click' : ''}" data-cid="${c.id}"><td>${c.id}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.vatNo)}</td><td>${esc(c.country)}</td><td>${esc(c.email)}</td><td class="num">${c.discount}%</td><td class="small">${c.machines.map(m => esc(m.machineId + ' · ' + m.serial)).join('<br>')}</td></tr>`).join('')}</tbody></table></div>`;
+  const form = c => modal(`<form><div class="mh">${c ? 'Edit customer' : 'New customer'}</div><div class="mb form"><input type="hidden" name="id" value="${esc(c?.id)}">
+    <label class="full">Name<input name="name" value="${esc(c?.name)}" required></label><label>VAT no.<input name="vatNo" value="${esc(c?.vatNo)}"></label><label>Country<input name="country" value="${esc(c?.country)}"></label>
+    <label class="full">Address<input name="address" value="${esc(c?.address)}"></label><label>Email<input name="email" value="${esc(c?.email)}"></label><label>Discount %<input name="discount" type="number" value="${c?.discount ?? 0}"></label>
+    <label class="full">Machines (one per line: MODEL;serial no.)<textarea name="machines">${esc((c?.machines || []).map(m => m.machineId + ';' + m.serial).join('\n'))}</textarea></label>
+  </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`, async f => {
+    f.machines = f.machines.split('\n').map(l => l.split(';')).filter(x => x[0].trim()).map(([m, s]) => ({ machineId: m.trim(), serial: (s || '').trim() }));
+    await api('/api/admin/customers', { body: f }); toast('Saved'); adminCustomers(head);
+  });
+  $('#view').onclick = e => { if (!edit) return; if (e.target.closest('[data-act=cnew]')) form(null); const tr = e.target.closest('tr[data-cid]'); if (tr) form(cs.find(c => c.id === tr.dataset.cid)); };
+}
+async function adminUsers(head) {
+  const [us, cs] = await Promise.all([api('/api/admin/users'), api('/api/admin/customers')]);
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><span class="grow"></span><button class="btn pri" data-act="unew">+ New user</button></div>
+    <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Customer</th><th>Active</th></tr></thead><tbody>
+    ${us.map(u => `<tr class="click" data-uid="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${ROLE[u.role]}</td><td>${esc(u.customerName || '')}</td><td>${u.active ? '✔' : '✕'}</td></tr>`).join('')}</tbody></table>
+    <p class="muted small">Roles: <b>Customer</b> (finds parts, orders, accepts quotations; never sees cost) · <b>Sales</b> (quotes, sees cost and margin) · <b>Warehouse</b> (picks and ships) · <b>Accounting</b> (invoices, payments, export) · <b>Administrator</b> (everything).</p></div>`;
+  const form = u => modal(`<form><div class="mh">${u ? 'Edit user' : 'New user'}</div><div class="mb form"><input type="hidden" name="id" value="${esc(u?.id)}">
+    <label>Name<input name="name" value="${esc(u?.name)}" required></label><label>Email<input name="email" type="email" value="${esc(u?.email)}" required></label>
+    <label>Role<select name="role">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${u?.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label>Customer (if role = Customer)<select name="customerId"><option value="">—</option>${cs.map(c => `<option value="${c.id}" ${u?.customerId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label>${u ? 'New password (leave empty to keep)' : 'Password (min. 10)'}<input name="password" type="password" autocomplete="new-password"></label>
+    <label>Active<select name="active"><option value="true">Yes</option><option value="false" ${u && !u.active ? 'selected' : ''}>No</option></select></label>
+  </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`, async f => { f.active = f.active === 'true'; await api('/api/admin/users', { body: f }); toast('Saved'); adminUsers(head); });
+  $('#view').onclick = e => { if (e.target.closest('[data-act=unew]')) form(null); const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid)); };
+}
+async function adminDrawings(head) {
+  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › Complete machine` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number})` }))]);
+  const sel = sessionStorage.getItem('editAsm') || all[0].id;
+  const a = await api('/api/assemblies/' + sel);
+  const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
+  const sheet = a.sheets?.[si];
+  let curPos = a.items[0]?.pos; const hs = JSON.parse(JSON.stringify(sheet?.hotspots || []));
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><select id="asel">${all.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+    ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
+    <label class="btn">🖼 Upload drawing (PNG/JPG exported from CAD)<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><span class="grow"></span><button class="btn pri" data-act="hsave" ${sheet ? '' : 'disabled'}>Save balloons</button></div>
+    <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
+    <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
+    <p class="muted small">Balloons were detected automatically when the parts book was imported. To fix or add one: pick the position in the list and click on the drawing. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
+  const paint = () => {
+    if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: (x, y) => { const h = hs.find(h => h.pos === curPos); if (h) Object.assign(h, { x, y }); else hs.push({ pos: curPos, x, y }); const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; paint(); } });
+    else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
+    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'sel' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.part?.description)}</td><td>${hs.some(h => h.pos === i.pos) ? '✔' : '<span class="badge b-warn">missing</span>'}</td></tr>`).join('');
+    highlight(curPos);
+  };
+  paint();
+  $('#asel').onchange = e => { sessionStorage.setItem('editAsm', e.target.value); sessionStorage.removeItem('editSheet'); adminDrawings(head); };
+  if ($('#ssel')) $('#ssel').onchange = e => { sessionStorage.setItem('editSheet', e.target.value); adminDrawings(head); };
+  $('#aimg').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; if (f.size > 12e6) return toast('Image too large (max 12 MB)');
+    const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    const dim = await new Promise(r => { const im = new Image(); im.onload = () => r({ w: im.naturalWidth, h: im.naturalHeight }); im.src = dataUrl; });
+    await api('/api/admin/assemblies/' + a.id, { body: { image: dataUrl, ...dim } }); sessionStorage.setItem('editSheet', (a.sheets || []).length); toast('Drawing uploaded — now place the balloons'); adminDrawings(head);
+  };
+  $('#view').onclick = async e => {
+    const tr = e.target.closest('tr[data-hpos]'); if (tr) { curPos = +tr.dataset.hpos; paint(); }
+    if (e.target.closest('[data-act=hsave]')) { await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, hotspots: hs } }); toast('Balloons saved'); }
+  };
+}
+
+/* ---------------- My account ---------------- */
+async function viewAccount() {
+  $('#view').innerHTML = `<div class="card" style="max-width:520px"><h2>My account</h2><p>${esc(ME.name)} · ${esc(ME.email)} · role <b>${ROLE[ME.role]}</b></p>
+    <form id="pwf" class="form"><label class="full">Current password<input name="current" type="password" required autocomplete="current-password"></label><label class="full">New password (min. 10)<input name="next" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn pri">Change password</button></form></div>`;
+  $('#pwf').onsubmit = async e => { e.preventDefault(); const r = await api('/api/me/password', { body: Object.fromEntries(new FormData(e.target)) }).catch(er => toast(er.message)); if (r) { toast('Password changed'); e.target.reset(); } };
+}
+
+/* ---------------- UI helpers ---------------- */
+function modal(html, onSubmit) {
+  const d = $('#modal'); $('#modal-body').innerHTML = html; d.showModal();
+  const f = $('form', d);
+  if (f && onSubmit) f.onsubmit = async e => { e.preventDefault(); try { await onSubmit(Object.fromEntries(new FormData(f))); d.close(); } catch (er) { toast(er.message); } };
+}
+function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); }
+
+// Global click delegation (the Content-Security-Policy forbids inline onclick)
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b) {
+    const a = b.dataset.act;
+    if (a === 'add') { e.preventDefault(); addToCart(b.dataset.pn); }
+    if (a === 'part') { e.preventDefault(); showPart(b.dataset.pn); }
+    if (a === 'picup') { e.preventDefault(); const pn = b.dataset.pn, reopen = b.dataset.reopen; pickPicture(pn, () => { route(); if (reopen) showPart(pn); }); }
+    if (a === 'picdel' && confirm('Remove this picture?')) { const pn = b.dataset.pn; api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: null } }).then(() => { toast('Picture removed'); route(); showPart(pn); }).catch(er => toast(er.message)); }
+    if (a === 'close') $('#modal').close();
+    if (a === 'print') window.print();
+    if (a === 'expcsv') api('/api/accounting/export.csv').then(t => download('invoices.csv', t)).catch(er => toast(er.message));
+    if (a === 'resetdemo' && confirm('Reset all demo orders and changes in this browser?')) { window.LocalAPI.reset(); toast('Demo data reset'); route(); }
+    if (a === 'cartdel') { const c = getCart(); delete c[b.dataset.pn]; setCart(c); viewCart(); }
+    return;
+  }
+  const go = e.target.closest('[data-go]');
+  if (go && !e.target.closest('a,button,input')) { if ($('#modal').open) $('#modal').close(); location.hash = go.dataset.go; }
+});
+
+window.boot = boot;
+if (!window.STATIC_SITE) boot();

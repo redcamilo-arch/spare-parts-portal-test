@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="app-version" content="v1.3.0">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Spare Parts Portal</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="ver" title="Balloons: light yellow (part) / light green (assembly) when inactive; picture preview above the mouse on balloon hover; picture for 1010010380; test server">v1.3.0 · 2026-12-08</div>
+<div id="login" class="hidden">
+  <form id="login-form" class="login-card">
+    <div class="logo">⚙️</div>
+    <h1>Spare Parts Portal</h1>
+    <p class="muted">Sign in to find and order spare parts</p>
+    <label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <div id="login-err" class="err"></div>
+    <button class="btn pri wide">Sign in</button>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <a href="#/catalog" class="brand">⚙️ <span id="company"></span></a>
+    <form id="gsearch"><input id="gq" placeholder="Search part no., description or assembly…" autocomplete="off"></form>
+    <nav id="nav"></nav>
+    <div class="user"><span id="uname"></span> <a href="#/account" title="My account">👤</a> <button id="logout" class="btn sm">Sign out</button></div>
+  </header>
+  <main id="view"></main>
+</div>
+<dialog id="modal"><div id="modal-body"></div></dialog>
+<div id="toast"></div>
+<script src="backend.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
