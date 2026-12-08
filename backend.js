@@ -249,7 +249,10 @@ window.STATIC_SITE = true;
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)$/))) {
       need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
       const si = Math.max(0, +b.sheet || 0);
-      if (b.image) (a.sheets ||= []).push({ image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: 'upload', hotspots: [] });
+      if (b.image) {
+        const sheet = { image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: 'upload', hotspots: [] }, ri = Number.isInteger(b.replaceSheet) ? b.replaceSheet : -1;
+        if (a.sheets?.[ri]) a.sheets[ri] = { ...sheet, sheetNo: a.sheets[ri].sheetNo, hotspots: a.sheets[ri].hotspots }; else (a.sheets ||= []).push(sheet);
+      }
       if (Array.isArray(b.hotspots) && a.sheets?.[si]) a.sheets[si].hotspots = b.hotspots.map(h => ({ pos: +h.pos, x: +h.x, y: +h.y }));
       if (b.lineRevs && typeof b.lineRevs === 'object') { for (const i of a.items) if (String(i.pos) in b.lineRevs) i.rev = fmtRev(String(b.lineRevs[i.pos]).trim()); linkAssemblies(); }
       save(); return a;

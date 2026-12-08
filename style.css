@@ -159,3 +159,9 @@ a.revtag.other{font-weight:500;background:#f4f6f8;color:var(--muted);border-colo
 td.rev{font-variant-numeric:tabular-nums;color:#475569}
 table.srch tr.revrow td{border-top:1px dashed var(--line)}
 table.srch td[rowspan]{vertical-align:top;padding-top:10px}
+/* admin upload */
+.drop{border:2px dashed #c9d3de;border-radius:12px;padding:26px;text-align:center;background:#fafcfe;margin-bottom:14px}
+.drop.over{border-color:var(--pri);background:#eef5fd}
+.drop code{background:#eef1f4;padding:1px 5px;border-radius:4px;font-size:12px}
+table.uptab tr.bad td{background:#fff5f5}
+table.uptab img.thumb{width:56px;height:42px}

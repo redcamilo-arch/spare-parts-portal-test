@@ -450,10 +450,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['drawings', 'Drawings and balloons', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, upload: adminUpload }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -563,6 +563,120 @@ function newRevision(cur, head) {
     CATALOG = await api('/api/catalog'); sessionStorage.setItem('editAsm', a.id); sessionStorage.removeItem('editSheet');
     toast(`Revision ${a.rev} created (not linked) — place the balloons`); adminDrawings(head);
   });
+}
+
+/* ---------------- Upload drawings and pictures (administrator only) ----------------
+ * The FILE NAME says where each file goes:
+ *   1010010380_002.jpg        drawing of assembly 1010010380, revision 002 (sheet 1)
+ *   1010010380 - 002.jpg      same (as written on the drawings)
+ *   1010010380_002_2.jpg      sheet 2 of that revision   (also _s2, _sheet2, _ark2)
+ *   1010010380.jpg            picture of part 1010010380 (also _photo, _foto, _pic, _picture, _thumb)
+ */
+const PHOTO_WORDS = /^(photo|foto|pic|picture|thumb|thumbnail|billede|img)$/i;
+function parseUploadName(fileName) {
+  const ext = (fileName.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+  const base = fileName.replace(/\.[^.]+$/, '');
+  const tok = base.split(/[\s_\-–.]+/).filter(Boolean);
+  const r = { fileName, ext, number: null, kind: null, rev: null, sheet: 1, error: null };
+  if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return { ...r, error: 'Only PNG / JPG / WebP images' };
+  if (!tok.length || !/^\d{5,}$/.test(tok[0])) return { ...r, error: 'The name must start with the part / assembly number' };
+  r.number = tok[0];
+  const rest = tok.slice(1);
+  if (!rest.length || rest.some(t => PHOTO_WORDS.test(t))) return { ...r, kind: 'photo' };
+  let t = rest[0].replace(/^rev\.?/i, '') || rest[1];
+  if (/^rev\.?$/i.test(rest[0])) rest.shift();
+  t = rest[0].replace(/^rev\.?/i, '');
+  if (!/^[0-9A-Z]{1,3}$/i.test(t)) return { ...r, error: `Cannot read the revision from “${rest[0]}”` };
+  r.kind = 'drawing'; r.rev = /^\d+$/.test(t) ? t.padStart(3, '0') : t.toUpperCase();
+  const s = rest[1]?.match(/^(?:s|sheet|ark|blad|page|p)?(\d{1,2})$/i);
+  if (rest[1] && !s) return { ...r, error: `Cannot read the sheet number from “${rest[1]}”` };
+  if (s) r.sheet = +s[1];
+  return r;
+}
+
+async function adminUpload(head) {
+  if (!can('admin')) { $('#view').innerHTML = `<div class="card">${head}<p class="err">Only the administrator can upload files.</p></div>`; return; }
+  const parts = await api('/api/admin/parts');
+  const P = Object.fromEntries(parts.map(p => [p.partNo, p]));
+  let rows = [];
+  $('#view').innerHTML = `<div class="card">${head}
+    <div id="drop" class="drop"><b>Drop drawings and pictures here</b> or <label class="btn sm pri">choose files<input type="file" id="upf" multiple accept="image/png,image/jpeg,image/webp" hidden></label>
+      <div class="muted small" style="margin-top:8px">The file name decides where each file goes:
+        <code>1010010380_002.jpg</code> or <code>1010010380 - 002.jpg</code> = drawing rev 002 ·
+        <code>1010010380_002_2.jpg</code> = sheet 2 ·
+        <code>1010010380.jpg</code> or <code>1010010380_photo.jpg</code> = part picture</div></div>
+    <div id="uplist"></div></div>`;
+  const plan = r => {
+    if (r.error) return { ok: false, text: r.error };
+    if (r.kind === 'photo') {
+      const p = P[r.number]; if (!p) return { ok: false, text: `Unknown part number ${r.number}` };
+      return { ok: true, text: `${p.image ? 'Replace' : 'Set'} picture of <b>${r.number}</b> ${esc(p.description)}` };
+    }
+    const all = CATALOG.flatMap(m => [{ id: m.overviewId }, ...m.assemblies]);
+    const id = `${r.number}_${r.rev}`;
+    const sameNo = CATALOG.flatMap(m => m.assemblies).filter(a => a.number === r.number);
+    const exists = all.some(a => a.id === id) || sameNo.some(a => a.id === id);
+    if (exists) {
+      r.target = id; const n = r.sheetsNow ?? null;
+      return { ok: true, text: `Drawing <b>${r.number} rev ${r.rev}</b> — sheet ${r.sheet}${n !== null && r.sheet <= n ? ' (replaces the image, balloons are kept)' : ' (added)'}` };
+    }
+    const base = sameNo.sort((x, y) => String(y.rev).localeCompare(String(x.rev)))[0];
+    r.newRev = true; r.copyFrom = base?.id || '';
+    if (r.sheet > 1) return { ok: false, text: `Rev ${r.rev} of ${r.number} does not exist yet — upload sheet 1 first` };
+    return { ok: true, warn: true, text: `<b>New revision</b> ${r.number} rev ${r.rev} — created <b>not linked</b>${base ? `; parts list copied from rev ${esc(base.rev)}` : P[r.number] ? '' : '; new number (not in the parts list yet)'}` };
+  };
+  const paint = () => {
+    $('#uplist').innerHTML = rows.length ? `<table class="uptab"><thead><tr><th></th><th>File</th><th>Goes to</th><th>Status</th></tr></thead><tbody>${rows.map((r, i) => `<tr class="${r.plan.ok ? '' : 'bad'}">
+      <td><img class="thumb" src="${r.url}" alt=""></td><td class="small">${esc(r.fileName)}</td>
+      <td class="small">${r.plan.warn ? '⚠ ' : ''}${r.plan.text}</td>
+      <td class="small">${r.status || (r.plan.ok ? '<span class="badge b-ok">ready</span>' : '<span class="badge b-bad">skipped</span>')}</td></tr>`).join('')}</tbody></table>
+      <div class="toolbar" style="margin-top:10px"><span class="muted small">${rows.filter(r => r.plan.ok && !r.done).length} file(s) ready</span><span class="grow"></span>
+        <button class="btn" id="upclear">Clear</button><button class="btn pri" id="upgo" ${rows.some(r => r.plan.ok && !r.done) ? '' : 'disabled'}>⬆ Upload</button></div>` : '';
+  };
+  const addFiles = async files => {
+    for (const f of files) {
+      const r = { ...parseUploadName(f.name), file: f, url: URL.createObjectURL(f) };
+      if (r.kind === 'drawing') { const a = await api('/api/assemblies/' + `${r.number}_${r.rev}`).catch(() => null); r.sheetsNow = a && a.id === `${r.number}_${r.rev}` ? (a.sheets || []).length : null; }
+      r.plan = plan(r); rows.push(r);
+    }
+    paint();
+  };
+  const toDataURL = f => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(f); });
+  const dims = src => new Promise(res => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.src = src; });
+  const photoData = async f => {   // part pictures are resized to max 600 px
+    const img = await createImageBitmap(f), s = Math.min(1, 600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  };
+  const go = async () => {
+    $('#upgo').disabled = true;
+    for (const r of rows.filter(r => r.plan.ok && !r.done)) {
+      r.status = '⏳ uploading…'; paint();
+      try {
+        if (r.file.size > 12e6) throw new Error('File too large (max 12 MB)');
+        if (r.kind === 'photo') await api(`/api/admin/parts/${encodeURIComponent(r.number)}/image`, { body: { image: await photoData(r.file) } });
+        else {
+          const image = await toDataURL(r.file), dim = await dims(image);
+          if (r.newRev) await api('/api/admin/assemblies/new-revision', { body: { number: r.number, rev: r.rev, copyFrom: r.copyFrom, image, ...dim } });
+          else await api('/api/admin/assemblies/' + r.target, { body: { image, ...dim, ...(r.sheetsNow !== null && r.sheet <= r.sheetsNow ? { replaceSheet: r.sheet - 1 } : {}) } });
+          CATALOG = await api('/api/catalog');
+        }
+        r.done = true; r.status = '<span class="badge b-ok">✔ saved</span>';
+      } catch (er) { r.status = `<span class="badge b-bad">✖ ${esc(er.message)}</span>`; }
+      paint();
+    }
+    toast('Upload finished');
+  };
+  const dz = $('#drop');
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); };
+  dz.ondragleave = () => dz.classList.remove('over');
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
+  $('#upf').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+  $('#view').onclick = e => {
+    if (e.target.closest('#upgo')) go();
+    if (e.target.closest('#upclear')) { rows = []; paint(); }
+  };
 }
 
 /* ---------------- My account ---------------- */
