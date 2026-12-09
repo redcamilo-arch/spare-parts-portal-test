@@ -84,6 +84,47 @@ function route() {
   (R[parts[0]] || R.catalog)().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 
+/* ---- Product structure tree (like Quanos): the machine at the top, sub-assemblies nested
+   below the drawing whose parts list uses them, revision in its own aligned column ---- */
+const TREE_OPEN = new Set();          // nodes the user opened/closed by hand (path keys)
+const TREE_CLOSED = new Set();
+function buildTree(m, asmId) {
+  const all = new Map(m.assemblies.map(x => [x.id, x]));
+  const o = m.overview || { id: m.overviewId, title: m.name, rev: '', children: [] };
+  all.set(o.id, { ...o, linked: true });
+  // path from the top to the open drawing → those nodes start expanded
+  const onPath = new Set();
+  const find = (id, trail) => { if (id === asmId) { trail.forEach(t => onPath.add(t)); return true; }
+    const n = all.get(id); if (!n || trail.includes(id)) return false;
+    return (n.children || []).some(c => find(c, [...trail, id])); };
+  find(o.id, []);
+  const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}">
+      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tr">${esc(n.rev)}</span></a>`;
+  const node = (id, depth, trail) => {
+    const n = all.get(id); if (!n || trail.includes(id)) return '';
+    const kids = (n.children || []).filter(c => all.has(c) && !trail.includes(c)), key = [...trail, id].join('/');
+    if (!kids.length) return row(n, depth, false, key);
+    const open = TREE_CLOSED.has(key) ? false : TREE_OPEN.has(key) || (depth === 0 && trail[0] !== 'nl') || onPath.has(id) || (trail[0] === 'nl' && n.id === asmId);
+    return `<details class="tnode" data-tkey="${key}" ${open ? 'open' : ''}><summary>${row(n, depth, true, key)}</summary>${kids.map(c => node(c, depth + 1, [...trail, id])).join('')}</details>`;
+  };
+  const loose = m.assemblies.filter(x => !x.linked);
+  return `<div class="thead"><span>Name</span><span>Rev.</span></div>
+    <div class="tgrp">Product</div>${node(o.id, 0, [])}
+    ${loose.length ? `<div class="tgrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${loose.map(x => node(x.id, 0, ['nl'])).join('')}` : ''}`;
+}
+function initTree(host) {
+  host.querySelectorAll('details.tnode').forEach(d => d.addEventListener('toggle', () => {
+    const k = d.dataset.tkey; if (d.open) { TREE_OPEN.add(k); TREE_CLOSED.delete(k); } else { TREE_CLOSED.add(k); TREE_OPEN.delete(k); }
+  }));
+  // the triangle opens/closes; the name opens the drawing
+  host.addEventListener('click', e => {
+    const tw = e.target.closest('.tw[data-tkey]'); if (!tw) return;
+    e.preventDefault(); e.stopPropagation(); const d = tw.closest('details'); d.open = !d.open;
+  }, true);
+  host.querySelectorAll('details.tnode > summary').forEach(s => s.addEventListener('click', e => { if (!e.target.closest('.tw')) e.preventDefault(); }));
+  host.querySelector('a.tn.active')?.scrollIntoView({ block: 'nearest' });
+}
+
 /* =========================================================
    CATALOGUE — structure tree + interactive drawing + parts list
    ========================================================= */
@@ -92,12 +133,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   const myMachines = new Set((CUSTOMER?.machines || []).map(m => m.machineId));
   if (!asmId) asmId = CATALOG[0].overviewId;
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
-  const tree = CATALOG.map(m => `<details open>
-      <summary>${esc(m.name)} ${myMachines.has(m.id) ? '<span class="mine">● my machine</span>' : ''}</summary>
-      ${machineLink(m, asmId)}
-      <div class="kids">${m.assemblies.filter(x => x.linked).map(x => `<a href="#/catalog/${x.id}" class="${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}
-      ${m.assemblies.some(x => !x.linked) ? `<div class="treegrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${m.assemblies.filter(x => !x.linked).map(x => `<a href="#/catalog/${x.id}" class="unlinked ${x.id === asmId ? 'active' : ''}">${esc(x.title)} <span class="muted small">${x.number} · rev ${esc(x.rev)}</span></a>`).join('')}` : ''}</div>
-    </details>`).join('');
+  const tree = CATALOG.map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = can('customer', 'sales', 'admin');
   const sheets = a.sheets || [];
@@ -125,7 +161,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
     </section>
     <div class="gutter outer" data-g="right" title="Drag to resize · double-click to reset"></div></div>`;
-  initGutters($('#viewer')); initColResize($('.bom table')); initBalloonTips($('#draw'), a.items);
+  initGutters($('#viewer')); initTree($('.tree')); initColResize($('.bom table')); initBalloonTips($('#draw'), a.items);
   const asmPos = new Set(a.items.filter(i => i.subAssembly).map(i => i.pos));
   if (sheets[sheetIdx]) drawSheet($('#draw'), sheets[sheetIdx], { asmPos, onPick: p => { const it = a.items.find(i => i.pos === p && i.subAssembly); selectPos(p, true); if (it) setTimeout(() => location.hash = '#/catalog/' + it.subAssembly.id, 350); } });
   else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing for this assembly yet.</p>';
@@ -136,14 +172,10 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   });
   if (pos) setTimeout(() => selectPos(+pos, true), 60);
 }
-/* top level of the structure: the machine itself, with its own number + revision, description and picture */
-function machineLink(m, asmId) {
-  const o = m.overview || { id: m.overviewId, title: m.name, number: '', rev: '' };
-  return `<a href="#/catalog/${o.id}" class="machine ${o.id === asmId ? 'active' : ''}" title="Top level — opens its own drawing">${o.image ? `<img class="tthumb" src="${o.image}" alt="">` : '<span class="tthumb ph">🏭</span>'}<span class="mt"><b>${esc(o.title)}</b><span class="muted small">${esc(o.number)} · rev ${esc(o.rev)}</span></span></a>`;
-}
+/* line 0 of the top-level parts list: the machine itself */
 function selfRow(a, staff) {
   const p = a.self, cols = bomCols(staff).length;
-  return `<tr class="selfrow" title="The machine itself — this is its own drawing"><td><b>0</b></td><td><span class="badge b-asm">🏭 Machine</span></td><td>${thumb({ part: p, partNo: a.number })}</td><td><a href="#" data-act="part" data-pn="${esc(a.number)}">${esc(a.number)}</a></td><td class="rev">${esc(a.rev)}</td><td><b>${esc(p.description)}</b></td><td class="num">1</td><td colspan="${cols - 7}" class="muted small">Top level · complete machine (this drawing)</td></tr>`;
+  return `<tr class="selfrow"><td><b>0</b></td><td><span class="badge b-asm">Product</span></td><td>${thumb({ part: p, partNo: a.number })}</td><td><a href="#" data-act="part" data-pn="${esc(a.number)}">${esc(a.number)}</a></td><td class="rev">${esc(a.rev)}</td><td><b>${esc(p.description)}</b></td><td class="num">1</td><td colspan="${cols - 7}"></td></tr>`;
 }
 function selectPos(pos, scroll) {
   SEL_POS = pos; highlight(pos);
