@@ -316,7 +316,7 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
 function thumb(i) {
   const p = i.part || {}, admin = ME?.role === 'admin';
   if (p.image) return `<img class="thumb" src="${p.image}" alt="" data-act="part" data-pn="${esc(i.partNo)}" title="Click for details">`;
-  return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Upload picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
+  return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Double-click to upload a picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
 }
 function pickPicture(pn, after) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -337,7 +337,7 @@ async function showPart(pn) {
   const p = await api('/api/parts/' + pn), admin = ME?.role === 'admin';
   modal(`<div class="mh">${esc(p.partNo)} — ${esc(p.description)}</div><div class="mb">
     <div class="partpic">${p.image ? `<img src="${p.image}" alt="">` : '<div class="ph">⚙<div class="muted small">No picture yet</div></div>'}
-      ${admin ? `<div class="noprint"><button type="button" class="btn sm" data-act="picup" data-pn="${esc(p.partNo)}" data-reopen="1">📷 ${p.image ? 'Replace' : 'Upload'} picture</button>${p.image ? ` <button type="button" class="btn sm" data-act="picdel" data-pn="${esc(p.partNo)}">Remove</button>` : ''}</div>` : ''}</div>
+      ${admin ? `<div class="noprint"><button type="button" class="btn sm" data-act="picup" data-pn="${esc(p.partNo)}" data-reopen="1" title="Double-click to upload">📷 ${p.image ? 'Replace' : 'Upload'} picture</button>${p.image ? ` <button type="button" class="btn sm" data-act="picdel" data-pn="${esc(p.partNo)}">Remove</button>` : ''}</div>` : ''}</div>
     <div class="grid3">
       <div><div class="muted small">${isStaff() ? 'List price' : 'Your price'}</div><b>${money(isStaff() ? p.listPrice : p.yourPrice)}</b>${!isStaff() && p.discount ? `<div class="muted small">List ${money(p.listPrice)} · −${p.discount}%</div>` : ''}</div>
       <div><div class="muted small">Availability</div>${avail(p)}</div>
@@ -880,6 +880,11 @@ function modal(html, onSubmit) {
 }
 function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name; a.click(); }
 
+// Upload picture needs a DOUBLE-click (avoids opening the file dialog by mistake)
+document.addEventListener('dblclick', e => {
+  const b = e.target.closest('[data-act=picup]'); if (!b) return;
+  e.preventDefault(); const pn = b.dataset.pn, reopen = b.dataset.reopen; pickPicture(pn, () => { route(); if (reopen) showPart(pn); });
+});
 // Global click delegation (the Content-Security-Policy forbids inline onclick)
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
@@ -888,7 +893,7 @@ document.addEventListener('click', e => {
     if (a === 'add') { e.preventDefault(); addToCart(b.dataset.pn); }
     if (a === 'mkpdf') { e.preventDefault(); createCatalogPdf(b.dataset.m); }
     if (a === 'part') { e.preventDefault(); showPart(b.dataset.pn); }
-    if (a === 'picup') { e.preventDefault(); const pn = b.dataset.pn, reopen = b.dataset.reopen; pickPicture(pn, () => { route(); if (reopen) showPart(pn); }); }
+    if (a === 'picup') { e.preventDefault(); e.stopPropagation(); b.classList.remove('dblhint'); void b.offsetWidth; b.classList.add('dblhint'); }   // single click does nothing: upload needs a double-click
     if (a === 'picdel' && confirm('Remove this picture?')) { const pn = b.dataset.pn; api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: null } }).then(() => { toast('Picture removed'); route(); showPart(pn); }).catch(er => toast(er.message)); }
     if (a === 'close') $('#modal').close();
     if (a === 'print') window.print();
