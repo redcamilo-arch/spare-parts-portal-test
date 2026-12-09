@@ -899,7 +899,7 @@ function pdfFit(s, size, bold, maxW) {
   return s + '…';
 }
 class PdfPage {
-  constructor() { this.ops = []; this.imgs = new Set(); }
+  constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.imgs = new Set(); this.w = w; this.h = h; }
   text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
     s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
     const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
@@ -907,12 +907,15 @@ class PdfPage {
   }
   rect(x, y, w, h, fill) { this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
   line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
-  // fit an image in a box; a landscape drawing on a portrait page is turned 90° like in the printed book
-  image(k, im, box) {
-    const rot = im.w > im.h && box.h > box.w, iw = rot ? im.h : im.w, ih = rot ? im.w : im.h;
+  // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
+  image(k, im, box, rot = null) {
+    const iw = rot ? im.h : im.w, ih = rot ? im.w : im.h;
     const s = Math.min(box.w / iw, box.h / ih), dw = iw * s, dh = ih * s, x = box.x + (box.w - dw) / 2, y = box.y + (box.h - dh) / 2;
     this.imgs.add(k);
-    this.ops.push(rot ? `q 0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)} cm /Im${k} Do Q` : `q ${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)} cm /Im${k} Do Q`);
+    const m = rot === 'cw' ? `0 ${pdfNum(-dh)} ${pdfNum(dw)} 0 ${pdfNum(x)} ${pdfNum(y + dh)}`
+      : rot === 'ccw' ? `0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)}`
+      : `${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)}`;
+    this.ops.push(`q ${m} cm /Im${k} Do Q`);
   }
 }
 function pdfBuild(pages, images, title) {
@@ -931,7 +934,7 @@ function pdfBuild(pages, images, title) {
   pages.forEach((pg, i) => {
     const content = enc.encode(pg.ops.join('\n'));
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
-    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >> /Contents ${pageBase + i * 2 + 1} 0 R >>`);
+    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >> /Contents ${pageBase + i * 2 + 1} 0 R >>`);
     write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
   });
   const xref = len;
@@ -1029,9 +1032,15 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
       if (r.kind === 'cover') pg.text(PDF_W - 62, PDF_H * 0.62, `EDITION ${edition}`, { size: 11, bold: true, color: '1 1 1', align: 'right' });
       pages.push(pg);
     } else if (r.kind === 'dwg') {
-      const a = asm.get(r.id), s = a?.sheets?.[r.sheet], pg = new PdfPage();
-      if (s) { const k = await loadImg(s.image); pg.image(k, images[k], { x: 8, y: 16, w: PDF_W - 16, h: PDF_H - 24 }); }
-      pg.text(PDF_W / 2, 6, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
+      // drawings are landscape pages that read the right way up when the PDF opens:
+      // parts-book scans (portrait, drawing turned) are turned back clockwise; CAD exports (landscape) go in as they are
+      const a = asm.get(r.id), s = a?.sheets?.[r.sheet], pg = new PdfPage(PDF_H, PDF_W);
+      if (s) {
+        const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
+        const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w ? 'cw' : null;
+        pg.image(k, im, { x: 8, y: 14, w: pg.w - 16, h: pg.h - 22 }, rot);
+      }
+      pg.text(pg.w / 2, 5, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
       pages.push(pg);
     } else if (r.kind === 'bom') {
       const a = asm.get(r.id), items = a?.items || [];
