@@ -153,7 +153,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
       <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>
         ${(a.otherRevs || []).map(o => `<a class="revtag other" href="#/catalog/${o.id}" title="${o.linked ? 'Linked in a parts list' : 'Not linked to any parts list'}">rev ${esc(o.rev)}${o.linked ? '' : ' ⛓︎̸'}</a>`).join('')}
         ${sheets.length > 1 ? `<span class="sheets">${sheets.map((s, i) => `<a href="#/catalog/${a.id}?sheet=${i}" class="${i === sheetIdx ? 'active' : ''}">Sheet ${i + 1}</a>`).join('')}</span>` : ''}
-        <span style="flex:1"></span><span class="muted small">Parts book p. ${(a.pages || []).join(', ')}</span><button class="btn sm noprint" data-act="print">🖨 Print</button></div>
+        <span style="flex:1"></span>${(a.pages || []).length ? `<span class="muted small">Parts book p. ${a.pages.join(', ')}</span>` : ''}<button class="btn sm noprint" data-act="print">🖨 Print</button></div>
       ${!a.linked || a.note ? `<div class="revnote">${!a.linked ? `⚠ <b>Not linked:</b> no parts list (BOM) uses <b>${esc(a.number)} rev ${esc(a.rev)}</b>, so this drawing stands alone. It is linked automatically when a BOM line references this exact number + revision.` : ''} ${a.note ? `<span class="muted">${esc(a.note)}</span>` : ''}</div>` : ''}
       <div class="draw" id="draw"></div>
     </section>
@@ -496,10 +496,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -1170,4 +1170,236 @@ async function adminCatalogPdf(head) {
     if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition } }); toast('Selection saved'); }
     if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition });
   };
+}
+
+/* =========================================================
+   DATA IMPORT (Administration › Import data) — step 1: parts lists (BOM) from CSV or Excel (.xlsx)
+   File name = where it goes:   <number>_<rev>.csv|xlsx        e.g. 1010010380_005.xlsx
+                                <number>_top_<rev>.csv|xlsx    top level of a product, e.g. 1010032931_top_008.csv
+   ========================================================= */
+const bomRev = r => (r === null || r === undefined || String(r).trim() === '' || /^[-—–]$/.test(String(r).trim())) ? null : /^\d+$/.test(String(r).trim()) ? String(r).trim().padStart(3, '0') : String(r).trim().toUpperCase();
+function parseBomName(fn) {
+  const base = String(fn).replace(/\.(csv|xlsx)$/i, '').trim();
+  const m = base.match(/^(\d{3,20})(?:[\s_\-]+(top))?[\s_\-]+(?:rev\.?[\s_\-]*)?([0-9A-Z]{1,3})$/i);
+  return m ? { number: m[1], top: !!m[2], rev: bomRev(m[3]) } : null;
+}
+// columns we agreed on (header row may be English or Danish); more can be added here later
+const BOM_COLS = {
+  pos: ['item', 'pos', 'position', 'itemno', 'nr', 'no'],
+  qty: ['qty', 'antal', 'quantity', 'stk', 'amount'],
+  partNo: ['partnumber', 'partno', 'partnr', 'varenummer', 'varenr', 'vare', 'number', 'articleno', 'artikelnr'],
+  rev: ['rev', 'revision', 'revnr'],
+  description: ['description', 'beskrivelse', 'desc', 'betegnelse', 'text', 'tekst', 'name', 'navn'],
+};
+const colNorm = s => String(s ?? '').toLowerCase().replace(/[\s._\-#:]/g, '');
+
+// ---- readers ----
+function decodeText(buf) {   // Excel's "CSV (semicolon)" in Denmark is usually Windows-1252, newer ones UTF-8
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); }
+  catch { return new TextDecoder('windows-1252').decode(buf); }
+}
+function parseCsv(text) {
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const d = [';', '\t', ','].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === d) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+async function unzipEntries(buf) {   // tiny .zip reader (an .xlsx is a zip of XML files)
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('Not a valid .xlsx file');
+  const files = new Map(); let p = dv.getUint32(eocd + 16, true);
+  for (let k = 0, n = dv.getUint16(eocd + 10, true); k < n && dv.getUint32(p, true) === 0x02014b50; k++) {
+    const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    files.set(new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)), { method: dv.getUint16(p + 10, true), csize: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) });
+    p += 46 + nl + xl + cl;
+  }
+  return async name => {
+    const f = files.get(name); if (!f) return null;
+    const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), data = buf.subarray(start, start + f.csize);
+    if (f.method === 0) return new TextDecoder().decode(data);
+    if (f.method !== 8) throw new Error('Unsupported compression inside the .xlsx');
+    return new TextDecoder().decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  };
+}
+async function readXlsx(arrayBuffer) {   // first worksheet → array of rows (strings)
+  const read = await unzipEntries(new Uint8Array(arrayBuffer)), X = s => new DOMParser().parseFromString(s || '<x/>', 'application/xml');
+  const tags = (node, t) => [...node.getElementsByTagNameNS('*', t)];
+  const wb = X(await read('xl/workbook.xml')), sheet = tags(wb, 'sheet')[0];
+  const rid = sheet?.getAttribute('r:id') || sheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+  let target = 'xl/worksheets/sheet1.xml';
+  const rels = await read('xl/_rels/workbook.xml.rels');
+  if (rels && rid) for (const r of tags(X(rels), 'Relationship')) if (r.getAttribute('Id') === rid) { const t = r.getAttribute('Target'); target = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); }
+  const ssx = await read('xl/sharedStrings.xml');
+  const shared = ssx ? tags(X(ssx), 'si').map(si => tags(si, 't').map(t => t.textContent).join('')) : [];
+  const col = ref => [...ref.replace(/\d+/g, '').toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  return tags(X(await read(target)), 'row').map(r => {
+    const row = []; let ci = 0;
+    for (const c of tags(r, 'c')) {
+      const ref = c.getAttribute('r'); if (ref) ci = col(ref);
+      const t = c.getAttribute('t'), v = tags(c, 'v')[0]?.textContent ?? '';
+      row[ci] = t === 's' ? shared[+v] ?? '' : t === 'inlineStr' ? tags(c, 't').map(x => x.textContent).join('') : v;
+      ci++;
+    }
+    return Array.from(row, x => x ?? '');
+  });
+}
+function bomFromRows(rows) {
+  for (let h = 0; h < Math.min(rows.length, 15); h++) {
+    const idx = {};
+    (rows[h] || []).forEach((c, i) => { const n = colNorm(c); for (const [k, al] of Object.entries(BOM_COLS)) if (idx[k] === undefined && al.includes(n)) idx[k] = i; });
+    if (idx.partNo === undefined || idx.qty === undefined) continue;
+    const lines = [], errors = [];
+    rows.slice(h + 1).forEach((r, k) => {
+      const get = key => idx[key] === undefined ? '' : String(r[idx[key]] ?? '').trim();
+      let partNo = get('partNo').replace(/\.0+$/, ''); if (!partNo) return;
+      const qtyS = get('qty'), qty = Number(qtyS.replace(',', '.'));
+      if (!qtyS || !Number.isFinite(qty)) errors.push(`Row ${h + k + 2}: QTY “${qtyS}” is not a number (${partNo})`);
+      lines.push({ pos: get('pos').replace(/\.0+$/, '') || String(lines.length + 1), qty, partNo, rev: bomRev(get('rev').replace(/\.0+$/, '')), description: get('description') });
+    });
+    const found = Object.keys(idx).map(k => ({ pos: 'ITEM', qty: 'QTY', partNo: 'PART NUMBER', rev: 'REV', description: 'DESCRIPTION' })[k]);
+    return { lines, errors, columns: found };
+  }
+  throw new Error('No header row found — the file needs at least the columns PART NUMBER (or VARENUMMER) and QTY (or ANTAL)');
+}
+async function readBomFile(file) {
+  const buf = await file.arrayBuffer();
+  const rows = /\.xlsx$/i.test(file.name) ? await readXlsx(buf) : parseCsv(decodeText(buf));
+  return bomFromRows(rows);
+}
+const bomToCsv = items => ['ITEM;QTY;PART NUMBER;REV;DESCRIPTION', ...items.map(i => [i.pos, String(i.qty).replace('.', ','), i.partNo, i.rev || '', i.part?.description ?? i.description ?? ''].map(v => /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(';'))].join('\r\n');
+
+// ---- the import sheet ----
+async function adminImport(head) {
+  const [drawings, parts] = await Promise.all([api('/api/admin/drawings'), api('/api/admin/parts')]);
+  const partSet = new Set(parts.map(p => p.partNo)), byId = new Map(drawings.map(d => [d.id, d]));
+  const jobs = [];
+  $('#view').innerHTML = `<div class="card">${head}
+    <h3 style="margin:4px 0 6px">Step 1 — Parts lists (BOM)</h3>
+    <p class="small">Upload <b>.csv</b> or <b>.xlsx</b> (Excel). The <b>file name</b> says where the BOM goes:</p>
+    <table class="uptab" style="max-width:760px"><tr><th>File name</th><th>Goes to</th></tr>
+      <tr><td><code>1010010380_005.xlsx</code></td><td>Parts list of <b>1010010380 rev 005</b></td></tr>
+      <tr><td><code>1010032931_top_008.csv</code></td><td><b>Top level</b> of a product, rev 008 — choose: New product · Overwrite · New revision</td></tr></table>
+    <p class="small" style="margin-top:8px">Columns (first row = headers, English or Danish): <b>ITEM</b> (POS) · <b>QTY</b> (ANTAL) · <b>PART NUMBER</b> (VARENUMMER) · <b>REV</b> (only for sub-assemblies — links to exactly that number_rev) · <b>DESCRIPTION</b> (BESKRIVELSE). Separator ; or , is detected. Part numbers that do not exist yet are created with the description from the file (price 0, marked “new”).</p>
+    <div class="toolbar"><button class="btn" data-imp="tpl">⬇ Download template (CSV)</button></div>
+    <label class="drop" id="bomdrop"><input type="file" id="bomfiles" accept=".csv,.xlsx" multiple hidden>
+      <b>Drop BOM files here</b> or click to choose · .csv / .xlsx</label>
+    <div id="bomjobs"></div></div>`;
+  const render = () => { $('#bomjobs').innerHTML = jobs.map((j, i) => jobCard(j, i)).join(''); };
+  const jobCard = (j, i) => {
+    if (j.error) return `<div class="impcard bad"><div class="imphead"><b>${esc(j.file)}</b><span class="badge b-bad">error</span><span style="flex:1"></span><button class="btn sm" data-imp="drop" data-i="${i}">Remove</button></div><div class="err small">${esc(j.error)}</div></div>`;
+    if (j.done) return `<div class="impcard ok"><div class="imphead"><b>${esc(j.file)}</b><span class="badge b-ok">✓ imported</span><span>${esc(j.number)} rev ${esc(j.rev)}${j.top ? ' · top level' : ''}</span><span style="flex:1"></span><a class="btn sm" href="#/catalog/${j.done.id}">Open</a></div>
+      <div class="small muted">${j.done.lines} lines · ${j.done.linked} linked sub-assemblies${j.done.createdParts.length ? ` · ${j.done.createdParts.length} new part numbers created` : ''}${j.done.product ? ` · product “${esc(j.done.product)}”` : ''}</div></div>`;
+    const d = j.diff, opts = j.top ? topOptions(j) : null;
+    return `<div class="impcard ${j.existing ? 'warn' : ''}"><div class="imphead"><b>${esc(j.file)}</b>
+        <span>→ <b>${esc(j.number)} rev ${esc(j.rev)}</b>${j.top ? ' <span class="badge b-info">TOP LEVEL</span>' : ''}</span>
+        ${j.existing ? '<span class="badge b-warn">⚠ already exists</span>' : '<span class="badge b-ok">new</span>'}<span style="flex:1"></span>
+        <button class="btn sm" data-imp="view" data-i="${i}">👁 View ${j.existing ? 'and compare ' : ''}BOM</button></div>
+      <div class="small">${j.lines.length} lines · ${j.subs} sub-assemblies (${j.linked} linked to a drawing) · ${j.newParts.length ? `<b>${j.newParts.length} new part numbers</b> will be created` : 'all part numbers exist'}
+        ${d ? ` · compared with the current BOM: <span class="dplus">+${d.added}</span> <span class="dminus">−${d.removed}</span> <span class="dchg">~${d.changed}</span> <span class="muted">(${d.same} unchanged)</span>` : ''}</div>
+      ${j.errors.length ? `<div class="err small">${j.errors.slice(0, 5).map(esc).join('<br>')}${j.errors.length > 5 ? `<br>… ${j.errors.length - 5} more` : ''}</div>` : ''}
+      ${j.existing && !j.top ? `<p class="small warnline">${esc(j.number)} rev ${esc(j.rev)} already exists with ${j.existing.lines} lines. Check it with “View and compare BOM”, then overwrite or cancel.</p>` : ''}
+      ${opts ? `<div class="topopts">${opts.map(o => `<label class="${o.ok ? '' : 'dis'}" title="${esc(o.why || '')}"><input type="radio" name="mode${i}" value="${o.mode}" ${o.ok ? '' : 'disabled'} ${j.mode === o.mode ? 'checked' : ''} data-mode="${i}"> <b>${o.label}</b> <span class="muted small">${esc(o.ok ? o.hint : o.why)}</span></label>`).join('')}
+        ${j.mode === 'newproduct' ? `<label class="small">Product name <input data-pname="${i}" value="${esc(j.productName)}" style="width:280px"></label>` : ''}</div>` : ''}
+      ${!j.existing && !j.top ? `<label class="small">Title <input data-title="${i}" value="${esc(j.title)}" style="width:320px"></label>` : ''}
+      <div class="toolbar" style="margin:8px 0 0"><button class="btn" data-imp="drop" data-i="${i}">Cancel</button>
+        <button class="btn ${j.existing && (!j.top || j.mode === 'overwrite') ? 'bad' : 'pri'}" data-imp="go" data-i="${i}" ${j.errors.length || (j.top && !j.mode) ? 'disabled' : ''}>${j.mode === 'overwrite' ? '⚠ Overwrite' : j.mode === 'newproduct' ? 'Create product' : j.mode === 'newrev' ? 'Create new revision' : 'Import'}</button></div></div>`;
+  };
+  const topOptions = j => {
+    const product = CATALOG.find(m => m.overview?.number === j.number);
+    return [
+      { mode: 'newproduct', label: 'New product', ok: !j.existing && !product, hint: 'creates a new product with this BOM as its top level', why: j.existing ? 'this number_rev already exists' : `${j.number} is already the top of “${product?.name}”` },
+      { mode: 'overwrite', label: 'Overwrite', ok: !!j.existing, hint: `replaces the parts list of ${j.number} rev ${j.rev}`, why: 'this number_rev does not exist yet' },
+      { mode: 'newrev', label: 'New revision', ok: !j.existing && !!product, hint: product ? `becomes the new top of “${product.name}” (rev ${product.overview.rev} is kept)` : '', why: j.existing ? 'this number_rev already exists — use Overwrite' : `${j.number} is not the top of any product yet` },
+    ];
+  };
+  const addFiles = async files => {
+    for (const f of files) {
+      const meta = parseBomName(f.name), job = { file: f.name };
+      if (!/\.(csv|xlsx)$/i.test(f.name)) job.error = 'Only .csv and .xlsx files (save old .xls files as .xlsx)';
+      else if (!meta) job.error = 'File name must be <number>_<rev> or <number>_top_<rev>, e.g. 1010010380_005.csv';
+      else {
+        Object.assign(job, meta);
+        try {
+          const { lines, errors } = await readBomFile(f);
+          if (!lines.length) throw new Error('No BOM lines found under the header row');
+          const id = `${meta.number}_${meta.rev}`, ex = byId.get(id);
+          Object.assign(job, { lines, errors, id, existing: ex || null, newParts: [...new Set(lines.map(l => l.partNo).filter(pn => !partSet.has(pn)))],
+            subs: lines.filter(l => l.rev).length, linked: lines.filter(l => l.rev && byId.has(`${l.partNo}_${l.rev}`)).length,
+            title: drawings.find(x => x.number === meta.number)?.title || parts.find(p => p.partNo === meta.number)?.description || '' });
+          job.productName = job.title || meta.number;
+          if (ex) { job.current = await api('/api/assemblies/' + id); job.diff = bomDiff(job.current.items, lines).count; }
+          if (meta.top) { const o = topOptions(job).filter(x => x.ok); job.mode = o.length === 1 && o[0].mode !== 'overwrite' ? o[0].mode : null; }
+          else job.mode = ex ? 'overwrite' : 'create';
+        } catch (er) { job.error = er.message; }
+      }
+      jobs.push(job);
+    }
+    render();
+  };
+  const drop = $('#bomdrop');
+  $('#bomfiles').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); addFiles([...e.dataTransfer.files]); };
+  $('#view').oninput = e => {
+    const t = e.target;
+    if (t.dataset.title !== undefined) jobs[+t.dataset.title].title = t.value;
+    if (t.dataset.pname !== undefined) jobs[+t.dataset.pname].productName = t.value;
+  };
+  $('#view').onchange = e => { const t = e.target; if (t.dataset.mode !== undefined) { jobs[+t.dataset.mode].mode = t.value; render(); } };
+  $('#view').onclick = async e => {
+    const b = e.target.closest('[data-imp]'); if (!b) return;
+    const a = b.dataset.imp, j = jobs[+b.dataset.i];
+    if (a === 'tpl') { e.preventDefault(); download('1010099999_001.csv', '﻿ITEM;QTY;PART NUMBER;REV;DESCRIPTION\r\n1;2;1010008909;;Belt roller Ø75 PEH\r\n2;1;1010010380;000;Belt frame SG, complete\r\n3;12;2010001120;;M24 nut FZV\r\n'); }
+    if (a === 'drop') { jobs.splice(+b.dataset.i, 1); render(); }
+    if (a === 'view') showBomCompare(j);
+    if (a === 'go') {
+      if (j.mode === 'overwrite' && !confirm(`Overwrite the parts list of ${j.number} rev ${j.rev}?\nCurrent: ${j.existing.lines} lines → file: ${j.lines.length} lines.\nDrawing and balloons are kept.`)) return;
+      b.disabled = true;
+      try {
+        j.done = await api('/api/admin/import/bom', { body: { number: j.number, rev: j.rev, top: j.top, mode: j.mode, title: j.title, productName: j.productName, lines: j.lines } });
+        CATALOG = await api('/api/catalog'); toast(`Imported ${j.number} rev ${j.rev}`);
+        const fresh = await api('/api/admin/drawings'); byId.clear(); fresh.forEach(d => byId.set(d.id, d)); drawings.splice(0, drawings.length, ...fresh);
+        j.done.createdParts.forEach(pn => partSet.add(pn));
+      } catch (er) { toast(er.message); b.disabled = false; }
+      render();
+    }
+  };
+}
+function bomDiff(curItems, lines) {   // compare by item + part number
+  const key = x => `${x.pos}|${x.partNo}`, cur = new Map(curItems.map(i => [key(i), i])), nw = new Map(lines.map(l => [key(l), l]));
+  const rows = [], count = { added: 0, removed: 0, changed: 0, same: 0 };
+  for (const l of lines) {
+    const c = cur.get(key(l));
+    if (!c) { rows.push({ st: 'added', n: l }); count.added++; }
+    else if (+c.qty !== +l.qty || (c.rev || null) !== (l.rev || null)) { rows.push({ st: 'changed', n: l, c }); count.changed++; }
+    else { rows.push({ st: 'same', n: l, c }); count.same++; }
+  }
+  for (const c of curItems) if (!nw.has(key(c))) { rows.push({ st: 'removed', c }); count.removed++; }
+  return { rows, count };
+}
+function showBomCompare(j) {
+  const sub = l => l?.rev ? `${esc(l.rev)}` : '<span class="muted">—</span>';
+  const label = { added: '+ new line', removed: '− removed', changed: '~ changed', same: '' };
+  const rows = j.current ? bomDiff(j.current.items, j.lines).rows : j.lines.map(n => ({ st: 'added', n }));
+  modal(`<div class="mh">${esc(j.number)} rev ${esc(j.rev)} — ${j.current ? 'current BOM vs. file' : 'BOM in the file'}</div><div class="mb">
+    ${j.current ? `<p class="small">Left: what is in the system now (${j.current.items.length} lines). Right: the file <b>${esc(j.file)}</b> (${j.lines.length} lines). Changes are coloured.</p>` : ''}
+    <div style="max-height:62vh;overflow:auto"><table class="cmp"><thead><tr><th>Item</th><th>Part no.</th>${j.current ? '<th>Qty now</th><th>Rev now</th>' : ''}<th>Qty${j.current ? ' file' : ''}</th><th>Rev${j.current ? ' file' : ''}</th><th>Description</th><th></th></tr></thead><tbody>
+    ${rows.map(r => { const x = r.n || r.c, desc = r.c?.part?.description || r.n?.description || '';
+      return `<tr class="st-${j.current ? r.st : 'same'}"><td>${esc(x.pos)}</td><td>${esc(x.partNo)}${r.n && j.newParts.includes(r.n.partNo) ? ' <span class="badge b-warn">new part</span>' : ''}</td>
+        ${j.current ? `<td class="num">${r.c ? esc(r.c.qty) : ''}</td><td>${r.c ? sub(r.c) : ''}</td>` : ''}<td class="num">${r.n ? esc(r.n.qty) : ''}</td><td>${r.n ? sub(r.n) : ''}</td><td>${esc(desc)}</td><td class="small">${j.current ? label[r.st] : ''}</td></tr>`; }).join('')}
+    </tbody></table></div></div>
+    <div class="mf">${j.current ? `<button type="button" class="btn" id="cmpcsv">⬇ Current BOM as CSV</button>` : ''}<button type="button" class="btn" data-act="close">Close</button></div>`);
+  $('#cmpcsv')?.addEventListener('click', () => download(`${j.number}_${j.rev}_current.csv`, '﻿' + bomToCsv(j.current.items)));
 }
