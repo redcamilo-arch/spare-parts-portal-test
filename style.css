@@ -236,3 +236,7 @@ table.cmp tr.st-changed td{background:#fffbeb}
 [data-act=picup].dblhint{position:relative}
 [data-act=picup].dblhint::after{content:'Double-click';position:absolute;left:50%;bottom:calc(100% + 4px);transform:translateX(-50%);background:#1f2937;color:#fff;font:600 11px system-ui,sans-serif;padding:3px 7px;border-radius:4px;white-space:nowrap;pointer-events:none;z-index:50;animation:dblfade 1.6s forwards}
 @keyframes dblfade{0%,70%{opacity:1}100%{opacity:0}}
+
+/* parts-list sorting (double-click a column name) */
+.bom th.sorth{cursor:pointer;user-select:none}.bom th.sorth:hover{color:var(--pri,#2563eb)}
+.bom th.sorted{color:var(--pri,#2563eb)}.bom th .sortmark{font-size:10px}

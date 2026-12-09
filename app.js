@@ -166,7 +166,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
     </section>
     <div class="gutter outer" data-g="right" title="Drag to resize · double-click to reset"></div></div>`;
-  initGutters($('#viewer')); initTree($('.tree')); initColResize($('.bom table')); initBalloonTips($('#draw'), a.items);
+  initGutters($('#viewer')); initTree($('.tree')); initColResize($('.bom table')); initBomSort($('.bom table')); initBalloonTips($('#draw'), a.items);
   const asmPos = new Set(a.items.filter(i => i.subAssembly).map(i => i.pos));
   if (sheets[sheetIdx]) drawSheet($('#draw'), sheets[sheetIdx], { asmPos, onPick: p => { const it = a.items.find(i => i.pos === p && i.subAssembly); selectPos(p, true); if (it) setTimeout(() => location.hash = '#/catalog/' + it.subAssembly.id, 350); } });
   else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing for this assembly yet.</p>';
@@ -250,7 +250,43 @@ function bomHead(staff) {
   let W = {}; try { W = JSON.parse(localStorage.getItem(COLS_KEY) || '{}'); } catch {}
   const cols = bomCols(staff);
   return `<colgroup>${cols.map(([k, , w]) => `<col data-col="${k}" style="width:${W[k] || w}px">`).join('')}</colgroup>
-    <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}">${l}<span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
+    <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}${l ? ' sorth' : ''}" data-sort="${k}"${l ? ' title="Double-click to sort A→Z / Z→A"' : ''}>${l}<span class="sortmark"></span><span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
+}
+/* parts-list sorting: double-click a column name → A→Z, again → Z→A. The last column used decides the order
+   (remembered for every parts list). Line 0 (the product itself) always stays on top. */
+const SORT_KEY = 'sp-bomsort-v1';
+function initBomSort(t) {
+  if (!t) return;
+  const ths = [...t.querySelectorAll('thead th')], body = t.tBodies[0];
+  const numCol = k => ['pos', 'qty', 'cost', 'list', 'stock', 'price'].includes(k);
+  const toNum = s => { const n = parseFloat(String(s).replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : null; };   // money is "1,234.50 DKK"
+  const val = (tr, i, k) => {
+    const td = tr.cells[i]; if (!td) return null;
+    if (k === 'pic') return td.querySelector('img') ? '1' : '';
+    const txt = td.innerText.replace(/^[^\p{L}\p{N}]+|[\s›]+$/gu, '').trim(); if (!txt) return null;   // ignore icons (📂, ›) and "—"
+    return numCol(k) ? toNum(txt) : txt;
+  };
+  const apply = (k, dir) => {
+    const i = ths.findIndex(th => th.dataset.sort === k); if (i < 0) return;
+    const rows = [...body.rows], top = rows.filter(r => r.classList.contains('selfrow')), rest = rows.filter(r => !r.classList.contains('selfrow'));
+    rest.sort((a, b) => {
+      const x = val(a, i, k), y = val(b, i, k);
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;   // empty cells always last
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true, sensitivity: 'base' });
+      return (c || (+a.dataset.pos - +b.dataset.pos)) * (c ? dir : 1);
+    });
+    body.append(...top, ...rest);
+    ths.forEach(th => { th.classList.toggle('sorted', th.dataset.sort === k); th.querySelector('.sortmark').textContent = th.dataset.sort === k ? (dir > 0 ? ' ▲' : ' ▼') : ''; });
+  };
+  let st = null; try { st = JSON.parse(localStorage.getItem(SORT_KEY)); } catch {}
+  if (st?.k && !(st.k === 'pos' && st.dir === 1)) apply(st.k, st.dir);
+  ths.forEach(th => th.addEventListener('dblclick', e => {
+    if (e.target.closest('.colrs') || !th.classList.contains('sorth')) return;
+    window.getSelection()?.removeAllRanges();
+    const k = th.dataset.sort, dir = st?.k === k ? -st.dir : 1;
+    st = { k, dir }; try { localStorage.setItem(SORT_KEY, JSON.stringify(st)); } catch {}
+    apply(k, dir);
+  }));
 }
 function initColResize(t) {
   if (!t) return;
