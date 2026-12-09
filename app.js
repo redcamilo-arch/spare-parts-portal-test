@@ -507,10 +507,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['trash', '🗑 Deleted', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -680,11 +680,11 @@ async function adminDrawingList(head) {
     modal(`<form><div class="mh">⚠ Delete drawing</div><div class="mb">
       <p>You are about to permanently delete ${what}.</p>
       ${sheet !== null && d.sheets.length === 1 ? '<p class="err">This is the only page — the revision will remain without a drawing.</p>' : ''}
-      <p class="small">This cannot be undone from the portal (only by restoring a backup). To confirm, type the drawing id <code>${esc(d.id)}</code>:</p>
+      <p class="small">It goes to <b>Administration › 🗑 Deleted</b> and can be restored there for 30 days. To confirm, type the drawing id <code>${esc(d.id)}</code>:</p>
       <input name="confirm" autocomplete="off" spellcheck="false" placeholder="Type the drawing id here" style="width:100%">
       <div id="delhint" class="small muted" style="margin-top:4px">✗ Not typed yet</div>
       <label class="small" style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" name="sure" value="1"> I understand this deletes the drawing permanently</label>
-    </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad" id="delgo" disabled>Delete permanently</button></div></form>`, async f => {
+    </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad" id="delgo" disabled>Delete</button></div></form>`, async f => {
       const r = await api(`/api/admin/assemblies/${encodeURIComponent(d.id)}/delete`, { body: { confirm: d.id, ...(sheet !== null ? { sheet } : {}) } });
       CATALOG = await api('/api/catalog'); toast('Deleted: ' + r.deleted); adminDrawingList(head);
     });
@@ -1445,4 +1445,23 @@ function showBomCompare(j) {
     </tbody></table></div></div>
     <div class="mf">${j.current ? `<button type="button" class="btn" id="cmpcsv">⬇ Current BOM as CSV</button>` : ''}<button type="button" class="btn" data-act="close">Close</button></div>`);
   $('#cmpcsv')?.addEventListener('click', () => download(`${j.number}_${j.rev}_current.csv`, '﻿' + bomToCsv(j.current.items)));
+}
+
+/* ---------------- Recycle bin (Administration › Deleted) ---------------- */
+async function adminTrash(head) {
+  const list = await api('/api/admin/trash');
+  const kind = { assembly: 'Drawing (whole revision)', sheet: 'Drawing page', picture: 'Part picture' };
+  const when = d => new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">Deleted drawings, drawing pages and part pictures are kept here for 30 days. <b>Restore</b> puts them back exactly where they were; after 30 days they are removed for good.</p>
+    ${list.length ? `<table class="trashtab"><thead><tr><th></th><th>What</th><th>Type</th><th>Deleted</th><th>By</th><th>Removed for good</th><th></th></tr></thead><tbody>${list.map(e => `<tr>
+      <td>${e.preview ? `<img class="tthumb" src="${esc(e.preview)}" alt="">` : ''}</td>
+      <td><b>${esc(e.label)}</b>${e.type === 'assembly' ? `<div class="small muted">${e.pages} page${e.pages === 1 ? '' : 's'} · ${e.lines} BOM lines</div>` : ''}</td>
+      <td class="small">${kind[e.type] || e.type}</td><td class="nowrap small">${when(e.at)}</td><td class="small">${esc(e.by || '')}</td><td class="nowrap small muted">${when(e.expires)}</td>
+      <td class="nowrap"><button class="btn pri" data-tr="${e.tid}">↺ Restore</button> <button class="btn" data-tdel="${e.tid}" title="Delete for good now">✖</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="padding:20px 0">The bin is empty.</p>'}</div>`;
+  $('#view').onclick = async e => {
+    const r = e.target.closest('[data-tr]'), d = e.target.closest('[data-tdel]');
+    if (r) { try { const x = await api(`/api/admin/trash/${r.dataset.tr}/restore`, { body: {} }); CATALOG = await api('/api/catalog'); toast('Restored: ' + x.restored); } catch (er) { toast(er.message); } adminTrash(head); }
+    if (d) { if (!confirm('Delete this for good? It cannot be restored afterwards.')) return; try { await api(`/api/admin/trash/${d.dataset.tdel}/delete`, { body: {} }); toast('Deleted for good'); } catch (er) { toast(er.message); } adminTrash(head); }
+  };
 }

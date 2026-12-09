@@ -228,3 +228,6 @@ table.cmp tr.st-changed td{background:#fffbeb}
 .hs.picked circle{stroke:#dc2626!important;stroke-width:3.5!important;fill:rgba(248,113,113,.45)!important}
 #draw .hs{touch-action:none}
 .lnk.hclr{border:0;background:none;color:var(--muted,#888);cursor:pointer;padding:0 3px}.lnk.hclr:hover{color:#dc2626}
+
+/* recycle bin */
+.trashtab td{vertical-align:middle}.tthumb{width:72px;height:50px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:4px}

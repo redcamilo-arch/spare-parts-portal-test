@@ -214,7 +214,7 @@ window.STATIC_SITE = true;
     }
     if ((m = p.match(/^\/api\/admin\/parts\/([\w.-]+)\/image$/)) && M === 'POST') {
       need(u, 'admin'); const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Unknown part');
-      if (b.image === null || b.image === '') delete pt.image;
+      if (b.image === null || b.image === '') { if (pt.image) window.Trash.add(db, 'picture', `Picture of ${pt.partNo}${pt.description ? ' · ' + pt.description : ''}`, { partNo: pt.partNo, image: pt.image }, u.name || u.email); delete pt.image; }
       else if (typeof b.image !== 'string' || b.image.length > 600000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.image)) throw err(400, 'Picture must be a JPEG/PNG/WebP under ~400 KB');
       else pt.image = b.image;
       save(); return { ok: true };
@@ -235,6 +235,8 @@ window.STATIC_SITE = true;
       save(); return publicUser(x);
     }
     if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
+    if (p === '/api/admin/trash') { need(u, 'admin'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
+    if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if (p === '/api/admin/import/log') { need(u, 'admin'); return (db.importLog || []).slice().reverse(); }
     /* printed spare-parts list (PDF): cover/back images + the saved page selection per product */
     if ((m = p.match(/^\/api\/catalog-pdf\/(\w+)$/))) {
@@ -262,10 +264,11 @@ window.STATIC_SITE = true;
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/delete$/))) {
       need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
       if (b.confirm !== a.id) throw err(400, `Confirmation does not match — type ${a.id}`);
-      if (Number.isInteger(b.sheet)) { if (!a.sheets?.[b.sheet]) throw err(404, 'Page not found'); a.sheets.splice(b.sheet, 1); save(); return { ok: true, deleted: `${a.id} page ${b.sheet + 1}` }; }
+      if (Number.isInteger(b.sheet)) { if (!a.sheets?.[b.sheet]) throw err(404, 'Page not found'); window.Trash.add(db, 'sheet', `${a.number} rev ${a.rev} — page ${b.sheet + 1}${a.title ? ' · ' + a.title : ''}`, { assemblyId: a.id, index: b.sheet, sheet: a.sheets[b.sheet] }, u.name || u.email); a.sheets.splice(b.sheet, 1); save(); return { ok: true, deleted: `${a.id} page ${b.sheet + 1}` }; }
       if (db.machines.some(x => x.overviewId === a.id)) throw err(409, 'This is the complete-machine drawing and cannot be deleted');
       const users = db.assemblies.filter(x => x.items.some(i => i.assemblyId === a.id));
       if (users.length) throw err(409, `Linked in ${users.map(x => `${x.number} rev ${x.rev}`).join(', ')} — change the revision on those BOM lines first`);
+      window.Trash.add(db, 'assembly', `${a.number} rev ${a.rev}${a.title ? ' · ' + a.title : ''}`, { assembly: a, machineIds: db.machines.filter(x => x.assemblyIds.includes(a.id)).map(x => x.id) }, u.name || u.email);
       db.assemblies = db.assemblies.filter(x => x !== a); db.machines.forEach(x => { x.assemblyIds = x.assemblyIds.filter(id => id !== a.id); });
       linkAssemblies(); save(); return { ok: true, deleted: a.id };
     }
