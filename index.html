@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex, nofollow">
-<meta name="app-version" content="v1.11.0">
+<meta name="app-version" content="v1.12.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>Spare Parts Portal</title>
-<link rel="stylesheet" href="style.css?v=1.11.0">
+<link rel="stylesheet" href="style.css?v=1.12.0">
 </head>
 <body>
-<div id="ver" title="Import data (step 1): BOM import from .csv/.xlsx; file name number_rev or number_top_rev; preview, compare with current BOM, overwrite/cancel; top: new product / overwrite / new revision; unknown part numbers created">v1.11.0 · 2026-12-09</div>
+<div id="ver" title="BOM import: a changed DESCRIPTION in the file is now detected (compare shows old → new, card shows how many descriptions will change) and updates the part on import. New 'Import history' list on Import data: every imported file name, where it went, action, lines, new parts, descriptions, who and when.">v1.12.0 · 2026-12-09</div>
 <div id="login" class="hidden">
   <form id="login-form" class="login-card">
     <div class="logo">⚙️</div>
@@ -34,8 +34,8 @@
 </div>
 <dialog id="modal"><div id="modal-body"></div></dialog>
 <div id="toast"></div>
-<script src="bom-import.js?v=1.11.0"></script>
-<script src="backend.js?v=1.11.0"></script>
-<script src="app.js?v=1.11.0"></script>
+<script src="bom-import.js?v=1.12.0"></script>
+<script src="backend.js?v=1.12.0"></script>
+<script src="app.js?v=1.12.0"></script>
 </body>
 </html>

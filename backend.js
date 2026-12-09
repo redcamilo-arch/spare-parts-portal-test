@@ -234,7 +234,8 @@ window.STATIC_SITE = true;
       Object.assign(x, { email: String(b.email).trim(), name: String(b.name || ''), role: b.role, customerId: b.role === 'customer' ? b.customerId : null, active: b.active !== false });
       save(); return publicUser(x);
     }
-    if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies }); save(); return r; }
+    if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
+    if (p === '/api/admin/import/log') { need(u, 'admin'); return (db.importLog || []).slice().reverse(); }
     /* printed spare-parts list (PDF): cover/back images + the saved page selection per product */
     if ((m = p.match(/^\/api\/catalog-pdf\/(\w+)$/))) {
       need(u, ...STAFF);

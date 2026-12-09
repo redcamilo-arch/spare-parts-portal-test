@@ -20,7 +20,7 @@
     return [...ids].filter(id => db.assemblies.some(a => a.id === id));
   }
 
-  function importBom(db, b, { fmtRev, asmId, linkAssemblies }) {
+  function importBom(db, b, { fmtRev, asmId, linkAssemblies, user = '' }) {
     const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
     if (!/^\d{3,20}$/.test(number) || !rev || !/^[0-9A-Z]{1,6}$/.test(rev)) throw err(400, 'File name must be <number>_<rev> or <number>_top_<rev>, e.g. 1010010380_005');
     const id = asmId(number, rev), existing = db.assemblies.find(a => a.id === id), top = !!b.top, mode = String(b.mode || '');
@@ -52,11 +52,12 @@
     } else throw err(400, 'Choose New product, Overwrite or New revision');
 
     // part numbers that do not exist yet are created (description from the file, price 0, marked new)
-    const createdParts = [];
+    // a different description in the file updates the part (descriptions live on the part, used in every BOM)
+    const createdParts = [], descChanged = [];
     for (const l of lines) {
       const pt = db.parts[l.partNo];
       if (!pt) { db.parts[l.partNo] = { partNo: l.partNo, description: l.description || l.partNo, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: '', leadDays: 15, isNew: true }; createdParts.push(l.partNo); }
-      else if (!pt.description && l.description) pt.description = l.description;
+      else if (l.description && l.description !== (pt.description || '').trim() && !descChanged.some(x => x.partNo === l.partNo)) { descChanged.push({ partNo: l.partNo, from: pt.description || '', to: l.description }); pt.description = l.description; }
     }
     const items = lines.map(l => ({ pos: l.pos, partNo: l.partNo, rev: l.rev, qty: l.qty }));
     const now = new Date().toISOString();
@@ -80,7 +81,12 @@
     }
     if (!db.parts[number]) db.parts[number] = { partNo: number, description: a.title, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: 'In-house production', leadDays: 15, isNew: true };
     linkAssemblies(db.assemblies);
-    return { id, number, rev, mode, top, lines: items.length, linked: a.items.filter(i => i.assemblyId).length, createdParts, product: machine?.name || null };
+    const result = { id, number, rev, mode, top, lines: items.length, linked: a.items.filter(i => i.assemblyId).length, createdParts, descChanged, product: machine?.name || null };
+    // history of every imported file (newest last, keeps the last 1000)
+    db.importLog ??= [];
+    db.importLog.push({ at: now, file: String(b.file || '').slice(0, 160), id, number, rev, top, mode, lines: items.length, createdParts: createdParts.length, descChanged: descChanged.length, by: String(user).slice(0, 80) });
+    if (db.importLog.length > 1000) db.importLog.splice(0, db.importLog.length - 1000);
+    return result;
   }
 
   const api = { importBom, machineAssemblyIds };

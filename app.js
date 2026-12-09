@@ -1282,7 +1282,7 @@ const bomToCsv = items => ['ITEM;QTY;PART NUMBER;REV;DESCRIPTION', ...items.map(
 // ---- the import sheet ----
 async function adminImport(head) {
   const [drawings, parts] = await Promise.all([api('/api/admin/drawings'), api('/api/admin/parts')]);
-  const partSet = new Set(parts.map(p => p.partNo)), byId = new Map(drawings.map(d => [d.id, d]));
+  const partSet = new Set(parts.map(p => p.partNo)), partDesc = new Map(parts.map(p => [p.partNo, String(p.description || '').trim()])), byId = new Map(drawings.map(d => [d.id, d]));
   const jobs = [];
   $('#view').innerHTML = `<div class="card">${head}
     <h3 style="margin:4px 0 6px">Step 1 — Parts lists (BOM)</h3>
@@ -1294,18 +1294,25 @@ async function adminImport(head) {
     <div class="toolbar"><button class="btn" data-imp="tpl">⬇ Download template (CSV)</button></div>
     <label class="drop" id="bomdrop"><input type="file" id="bomfiles" accept=".csv,.xlsx" multiple hidden>
       <b>Drop BOM files here</b> or click to choose · .csv / .xlsx</label>
-    <div id="bomjobs"></div></div>`;
+    <div id="bomjobs"></div>
+    <h3 style="margin:22px 0 6px">Import history</h3><div id="implog" class="small muted">Loading…</div></div>`;
   const render = () => { $('#bomjobs').innerHTML = jobs.map((j, i) => jobCard(j, i)).join(''); };
+  const modeName = { create: 'new revision', overwrite: 'overwritten', newproduct: 'new product', newrev: 'new top revision' };
+  const loadLog = async () => {
+    const log = await api('/api/admin/import/log').catch(() => []);
+    $('#implog').outerHTML = log.length ? `<div id="implog" style="max-height:40vh;overflow:auto"><table class="uptab"><thead><tr><th>When</th><th>File</th><th>Went to</th><th>Action</th><th class="num">Lines</th><th class="num">New parts</th><th class="num">Descriptions</th><th>By</th></tr></thead><tbody>${log.map(e => `<tr><td class="nowrap">${esc(new Date(e.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}</td><td><b>${esc(e.file || '—')}</b></td><td><a href="#/catalog/${esc(e.id)}">${esc(e.number)} rev ${esc(e.rev)}</a>${e.top ? ' <span class="badge b-info">top</span>' : ''}</td><td>${esc(modeName[e.mode] || e.mode)}</td><td class="num">${e.lines}</td><td class="num">${e.createdParts || ''}</td><td class="num">${e.descChanged || ''}</td><td>${esc(e.by || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div id="implog" class="small muted">No files imported yet.</div>';
+  };
+  loadLog();
   const jobCard = (j, i) => {
     if (j.error) return `<div class="impcard bad"><div class="imphead"><b>${esc(j.file)}</b><span class="badge b-bad">error</span><span style="flex:1"></span><button class="btn sm" data-imp="drop" data-i="${i}">Remove</button></div><div class="err small">${esc(j.error)}</div></div>`;
     if (j.done) return `<div class="impcard ok"><div class="imphead"><b>${esc(j.file)}</b><span class="badge b-ok">✓ imported</span><span>${esc(j.number)} rev ${esc(j.rev)}${j.top ? ' · top level' : ''}</span><span style="flex:1"></span><a class="btn sm" href="#/catalog/${j.done.id}">Open</a></div>
-      <div class="small muted">${j.done.lines} lines · ${j.done.linked} linked sub-assemblies${j.done.createdParts.length ? ` · ${j.done.createdParts.length} new part numbers created` : ''}${j.done.product ? ` · product “${esc(j.done.product)}”` : ''}</div></div>`;
+      <div class="small muted">${j.done.lines} lines · ${j.done.linked} linked sub-assemblies${j.done.createdParts.length ? ` · ${j.done.createdParts.length} new part numbers created` : ''}${j.done.descChanged?.length ? ` · ${j.done.descChanged.length} description${j.done.descChanged.length > 1 ? 's' : ''} updated` : ''}${j.done.product ? ` · product “${esc(j.done.product)}”` : ''}</div></div>`;
     const d = j.diff, opts = j.top ? topOptions(j) : null;
     return `<div class="impcard ${j.existing ? 'warn' : ''}"><div class="imphead"><b>${esc(j.file)}</b>
         <span>→ <b>${esc(j.number)} rev ${esc(j.rev)}</b>${j.top ? ' <span class="badge b-info">TOP LEVEL</span>' : ''}</span>
         ${j.existing ? '<span class="badge b-warn">⚠ already exists</span>' : '<span class="badge b-ok">new</span>'}<span style="flex:1"></span>
         <button class="btn sm" data-imp="view" data-i="${i}">👁 View ${j.existing ? 'and compare ' : ''}BOM</button></div>
-      <div class="small">${j.lines.length} lines · ${j.subs} sub-assemblies (${j.linked} linked to a drawing) · ${j.newParts.length ? `<b>${j.newParts.length} new part numbers</b> will be created` : 'all part numbers exist'}
+      <div class="small">${j.lines.length} lines · ${j.subs} sub-assemblies (${j.linked} linked to a drawing) · ${j.newParts.length ? `<b>${j.newParts.length} new part numbers</b> will be created` : 'all part numbers exist'}${j.descChanges.length ? ` · <b>${j.descChanges.length} description${j.descChanges.length > 1 ? 's' : ''} will be updated</b> <span class="muted">(${j.descChanges.slice(0, 3).map(l => esc(l.partNo) + ': “' + esc(l.description) + '”').join(', ')}${j.descChanges.length > 3 ? ' …' : ''})</span>` : ''}
         ${d ? ` · compared with the current BOM: <span class="dplus">+${d.added}</span> <span class="dminus">−${d.removed}</span> <span class="dchg">~${d.changed}</span> <span class="muted">(${d.same} unchanged)</span>` : ''}</div>
       ${j.errors.length ? `<div class="err small">${j.errors.slice(0, 5).map(esc).join('<br>')}${j.errors.length > 5 ? `<br>… ${j.errors.length - 5} more` : ''}</div>` : ''}
       ${j.existing && !j.top ? `<p class="small warnline">${esc(j.number)} rev ${esc(j.rev)} already exists with ${j.existing.lines} lines. Check it with “View and compare BOM”, then overwrite or cancel.</p>` : ''}
@@ -1334,7 +1341,7 @@ async function adminImport(head) {
           const { lines, errors } = await readBomFile(f);
           if (!lines.length) throw new Error('No BOM lines found under the header row');
           const id = `${meta.number}_${meta.rev}`, ex = byId.get(id);
-          Object.assign(job, { lines, errors, id, existing: ex || null, newParts: [...new Set(lines.map(l => l.partNo).filter(pn => !partSet.has(pn)))],
+          Object.assign(job, { lines, errors, id, existing: ex || null, newParts: [...new Set(lines.map(l => l.partNo).filter(pn => !partSet.has(pn)))], descChanges: lines.filter(l => l.description && partDesc.has(l.partNo) && partDesc.get(l.partNo) !== l.description),
             subs: lines.filter(l => l.rev).length, linked: lines.filter(l => l.rev && byId.has(`${l.partNo}_${l.rev}`)).length,
             title: drawings.find(x => x.number === meta.number)?.title || parts.find(p => p.partNo === meta.number)?.description || '' });
           job.productName = job.title || meta.number;
@@ -1368,10 +1375,10 @@ async function adminImport(head) {
       if (j.mode === 'overwrite' && !confirm(`Overwrite the parts list of ${j.number} rev ${j.rev}?\nCurrent: ${j.existing.lines} lines → file: ${j.lines.length} lines.\nDrawing and balloons are kept.`)) return;
       b.disabled = true;
       try {
-        j.done = await api('/api/admin/import/bom', { body: { number: j.number, rev: j.rev, top: j.top, mode: j.mode, title: j.title, productName: j.productName, lines: j.lines } });
+        j.done = await api('/api/admin/import/bom', { body: { file: j.file, number: j.number, rev: j.rev, top: j.top, mode: j.mode, title: j.title, productName: j.productName, lines: j.lines } });
         CATALOG = await api('/api/catalog'); toast(`Imported ${j.number} rev ${j.rev}`);
         const fresh = await api('/api/admin/drawings'); byId.clear(); fresh.forEach(d => byId.set(d.id, d)); drawings.splice(0, drawings.length, ...fresh);
-        j.done.createdParts.forEach(pn => partSet.add(pn));
+        j.done.createdParts.forEach(pn => partSet.add(pn)); (j.done.descChanged || []).forEach(x => partDesc.set(x.partNo, x.to)); loadLog();
       } catch (er) { toast(er.message); b.disabled = false; }
       render();
     }
@@ -1383,8 +1390,11 @@ function bomDiff(curItems, lines) {   // compare by item + part number
   for (const l of lines) {
     const c = cur.get(key(l));
     if (!c) { rows.push({ st: 'added', n: l }); count.added++; }
-    else if (+c.qty !== +l.qty || (c.rev || null) !== (l.rev || null)) { rows.push({ st: 'changed', n: l, c }); count.changed++; }
-    else { rows.push({ st: 'same', n: l, c }); count.same++; }
+    else {
+      const f = { qty: +c.qty !== +l.qty, rev: (c.rev || null) !== (l.rev || null), desc: !!l.description && l.description !== String(c.part?.description || '').trim() };
+      if (f.qty || f.rev || f.desc) { rows.push({ st: 'changed', n: l, c, f }); count.changed++; } else { rows.push({ st: 'same', n: l, c }); count.same++; }
+      continue;
+    }
   }
   for (const c of curItems) if (!nw.has(key(c))) { rows.push({ st: 'removed', c }); count.removed++; }
   return { rows, count };
@@ -1396,9 +1406,9 @@ function showBomCompare(j) {
   modal(`<div class="mh">${esc(j.number)} rev ${esc(j.rev)} — ${j.current ? 'current BOM vs. file' : 'BOM in the file'}</div><div class="mb">
     ${j.current ? `<p class="small">Left: what is in the system now (${j.current.items.length} lines). Right: the file <b>${esc(j.file)}</b> (${j.lines.length} lines). Changes are coloured.</p>` : ''}
     <div style="max-height:62vh;overflow:auto"><table class="cmp"><thead><tr><th>Item</th><th>Part no.</th>${j.current ? '<th>Qty now</th><th>Rev now</th>' : ''}<th>Qty${j.current ? ' file' : ''}</th><th>Rev${j.current ? ' file' : ''}</th><th>Description</th><th></th></tr></thead><tbody>
-    ${rows.map(r => { const x = r.n || r.c, desc = r.c?.part?.description || r.n?.description || '';
+    ${rows.map(r => { const x = r.n || r.c, desc = r.f?.desc ? `<s class="muted">${esc(r.c.part?.description || '')}</s> → <b>${esc(r.n.description)}</b>` : esc(r.n?.description || r.c?.part?.description || '');
       return `<tr class="st-${j.current ? r.st : 'same'}"><td>${esc(x.pos)}</td><td>${esc(x.partNo)}${r.n && j.newParts.includes(r.n.partNo) ? ' <span class="badge b-warn">new part</span>' : ''}</td>
-        ${j.current ? `<td class="num">${r.c ? esc(r.c.qty) : ''}</td><td>${r.c ? sub(r.c) : ''}</td>` : ''}<td class="num">${r.n ? esc(r.n.qty) : ''}</td><td>${r.n ? sub(r.n) : ''}</td><td>${esc(desc)}</td><td class="small">${j.current ? label[r.st] : ''}</td></tr>`; }).join('')}
+        ${j.current ? `<td class="num">${r.c ? esc(r.c.qty) : ''}</td><td>${r.c ? sub(r.c) : ''}</td>` : ''}<td class="num">${r.n ? esc(r.n.qty) : ''}</td><td>${r.n ? sub(r.n) : ''}</td><td>${desc}</td><td class="small">${j.current ? label[r.st] + (r.f ? ' (' + Object.keys(r.f).filter(k => r.f[k]).map(k => ({ qty: 'qty', rev: 'rev', desc: 'description' })[k]).join(', ') + ')' : '') : ''}</td></tr>`; }).join('')}
     </tbody></table></div></div>
     <div class="mf">${j.current ? `<button type="button" class="btn" id="cmpcsv">⬇ Current BOM as CSV</button>` : ''}<button type="button" class="btn" data-act="close">Close</button></div>`);
   $('#cmpcsv')?.addEventListener('click', () => download(`${j.number}_${j.rev}_current.csv`, '﻿' + bomToCsv(j.current.items)));
