@@ -109,7 +109,7 @@ function buildTree(m, asmId) {
   };
   const loose = m.assemblies.filter(x => !x.linked);
   return `<div class="thead"><span class="tt">Name</span><span class="tp">Part no.</span><span class="tr">Rev.</span></div>
-    <div class="tgrp">Product</div>${node(o.id, 0, [])}
+    <div class="tgrp prod"><span>Product</span>${isStaff() ? `<button class="btn sm tpdf" data-act="mkpdf" data-m="${m.id}" title="Create the printed spare parts list (PDF) from the current drawings and structure. Choose the pages in Administration › Catalog PDF.">📄 Create catalog PDF</button>` : ''}</div>${node(o.id, 0, [])}
     ${loose.length ? `<div class="tgrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${loose.map(x => node(x.id, 0, ['nl'])).join('')}` : ''}`;
 }
 function initTree(host) {
@@ -496,10 +496,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
+  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, upload: adminUpload }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -853,6 +853,7 @@ document.addEventListener('click', e => {
   if (b) {
     const a = b.dataset.act;
     if (a === 'add') { e.preventDefault(); addToCart(b.dataset.pn); }
+    if (a === 'mkpdf') { e.preventDefault(); createCatalogPdf(b.dataset.m); }
     if (a === 'part') { e.preventDefault(); showPart(b.dataset.pn); }
     if (a === 'picup') { e.preventDefault(); const pn = b.dataset.pn, reopen = b.dataset.reopen; pickPicture(pn, () => { route(); if (reopen) showPart(pn); }); }
     if (a === 'picdel' && confirm('Remove this picture?')) { const pn = b.dataset.pn; api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: null } }).then(() => { toast('Picture removed'); route(); showPart(pn); }).catch(er => toast(er.message)); }
@@ -869,3 +870,295 @@ document.addEventListener('click', e => {
 
 window.boot = boot;
 if (!window.STATIC_SITE) boot();
+
+/* =========================================================
+   PRINTED SPARE PARTS LIST (PDF) — built in the browser from the database.
+   Order (like the printed parts book):  cover → contents → for every drawing in the
+   product structure (depth-first, each assembly once): its drawing page(s) + its parts
+   list page(s) → back cover.  Administration › Catalog PDF decides which pages go in.
+   ========================================================= */
+const PDF_W = 595.28, PDF_H = 841.89, PDF_RED = '0.89 0.153 0.169';
+const BOM_ROWS = 44, TOC_ROWS = 40;
+const pdfNum = v => String(Math.round(v * 100) / 100);
+function pdfStr(s) {   // WinAnsi literal string (Danish æøå work; unknown characters become ?)
+  const map = { '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '€': 0x80, '…': 0x85 };
+  let out = '';
+  for (const ch of String(s ?? '')) {
+    let c = map[ch] ?? ch.codePointAt(0); if (c > 255) c = 63;
+    if (c === 40 || c === 41 || c === 92) out += '\\' + String.fromCharCode(c);
+    else if (c < 32 || c > 126) out += '\\' + c.toString(8).padStart(3, '0');
+    else out += String.fromCharCode(c);
+  }
+  return '(' + out + ')';
+}
+const _pdfCtx = document.createElement('canvas').getContext('2d');
+function pdfTextW(s, size, bold) { _pdfCtx.font = `${bold ? 'bold ' : ''}${size}px Helvetica, Arial, sans-serif`; return _pdfCtx.measureText(String(s ?? '')).width; }
+function pdfFit(s, size, bold, maxW) {
+  s = String(s ?? ''); if (pdfTextW(s, size, bold) <= maxW) return s;
+  while (s.length > 1 && pdfTextW(s + '…', size, bold) > maxW) s = s.slice(0, -1);
+  return s + '…';
+}
+class PdfPage {
+  constructor() { this.ops = []; this.imgs = new Set(); }
+  text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
+    s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
+    const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
+    this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
+  }
+  rect(x, y, w, h, fill) { this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
+  line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
+  // fit an image in a box; a landscape drawing on a portrait page is turned 90° like in the printed book
+  image(k, im, box) {
+    const rot = im.w > im.h && box.h > box.w, iw = rot ? im.h : im.w, ih = rot ? im.w : im.h;
+    const s = Math.min(box.w / iw, box.h / ih), dw = iw * s, dh = ih * s, x = box.x + (box.w - dw) / 2, y = box.y + (box.h - dh) / 2;
+    this.imgs.add(k);
+    this.ops.push(rot ? `q 0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)} cm /Im${k} Do Q` : `q ${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)} cm /Im${k} Do Q`);
+  }
+}
+function pdfBuild(pages, images, title) {
+  const enc = new TextEncoder(), chunks = [], offsets = []; let len = 0;
+  const push = b => { if (typeof b === 'string') b = enc.encode(b); chunks.push(b); len += b.length; };
+  const write = (num, dict, stream) => { offsets[num] = len; push(`${num} 0 obj\n${dict}`); if (stream) { push('\nstream\n'); push(stream); push('\nendstream'); } push('\nendobj\n'); };
+  const imgBase = 6, pageBase = imgBase + images.length, total = pageBase + pages.length * 2;
+  push(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52, 10, 37, 226, 227, 207, 211, 10]));   // %PDF-1.4 + binary marker
+  write(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  write(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${pageBase + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`);
+  write(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  write(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const d = new Date(), pad = v => String(v).padStart(2, '0');
+  write(5, `<< /Title ${pdfStr(title)} /Producer ${pdfStr('Spare Parts Portal')} /CreationDate (D:${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}) >>`);
+  images.forEach((im, k) => write(imgBase + k, `<< /Type /XObject /Subtype /Image /Width ${im.pw} /Height ${im.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>`, im.bytes));
+  pages.forEach((pg, i) => {
+    const content = enc.encode(pg.ops.join('\n'));
+    const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
+    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_W} ${PDF_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >> /Contents ${pageBase + i * 2 + 1} 0 R >>`);
+    write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
+  });
+  const xref = len;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n` + offsets.slice(1, total).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
+  push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(chunks, { type: 'application/pdf' });
+}
+async function pdfLoadImage(url) {   // any picture → JPEG bytes (white background), max 3000 px
+  // via <img> (allowed by the page security policy for self, data: and blob: images — fetch() of blob: is not)
+  const bmp = new Image(); bmp.src = url; await bmp.decode();
+  const s = Math.min(1, 3000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height };
+}
+
+/* ---- which pages: default = the product structure; merged with the saved selection ---- */
+async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
+  const m = CATALOG.find(x => x.id === machineId) || CATALOG[0];
+  const cfg = await api('/api/catalog-pdf/' + m.id), asm = new Map(), rows = [], seen = new Set();
+  const get = async id => { if (!asm.has(id)) asm.set(id, await api('/api/assemblies/' + id).catch(() => null)); return asm.get(id); };
+  if (cfg.cover) rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' });
+  rows.push({ key: 'toc', kind: 'toc', title: 'Contents (from the product structure)' });
+  const walk = async (id, depth, extra) => {
+    if (seen.has(id)) return; seen.add(id);
+    const a = await get(id); if (!a) return;
+    const base = { id, depth, extra, title: a.title, number: a.number, rev: a.rev };
+    (a.sheets || []).forEach((s, i) => rows.push({ ...base, key: `dwg:${id}:${i}`, kind: 'dwg', sheet: i }));
+    rows.push({ ...base, key: `bom:${id}`, kind: 'bom', lines: a.items.length });
+    for (const k of [...new Set(a.items.filter(i => i.subAssembly).map(i => i.subAssembly.id))]) await walk(k, depth + 1, extra);
+  };
+  await walk(m.overviewId, 0, false);
+  for (const x of m.assemblies.filter(x => !seen.has(x.id))) await walk(x.id, 0, true);   // not in the structure: listed, off by default
+  if (cfg.back) rows.push({ key: 'back', kind: 'back', title: 'Back cover' });
+  let out = rows.map(r => ({ ...r, on: !r.extra }));
+  if (cfg.layout && !ignoreSaved) {
+    const byKey = new Map(rows.map(r => [r.key, r]));
+    out = cfg.layout.filter(x => byKey.has(x.key)).map(x => ({ ...byKey.get(x.key), on: x.on }));
+    rows.forEach((r, i) => {
+      if (out.some(o => o.key === r.key)) return;
+      // a page that is new since the selection was saved goes right after the page before it in the structure
+      const prev = rows.slice(0, i).reverse().find(p => out.some(o => o.key === p.key));
+      out.splice(prev ? out.findIndex(o => o.key === prev.key) + 1 : 0, 0, { ...r, on: !r.extra, isNew: true });
+    });
+  }
+  return { m, cfg, asm, rows: out };
+}
+function catalogPageCount(r, on) {
+  if (r.kind === 'bom') return Math.max(1, Math.ceil(r.lines / BOM_ROWS));
+  if (r.kind === 'toc') return Math.max(1, Math.ceil(catalogTocEntries(on).length / TOC_ROWS));
+  return 1;
+}
+function catalogTocEntries(on) {   // one line per assembly that has a page in the PDF, in PDF order
+  const out = [];
+  for (const r of on) if ((r.kind === 'dwg' || r.kind === 'bom') && !out.some(e => e.id === r.id)) out.push(r);
+  return out;
+}
+function catalogNumber(rows) {     // printed page numbers for the ticked pages
+  const on = rows.filter(r => r.on); let p = 1;
+  for (const r of rows) { r.page = null; r.pages = 0; }
+  for (const r of on) { r.page = p; r.pages = catalogPageCount(r, on); p += r.pages; }
+  return p - 1;
+}
+
+/* ---- draw the PDF ---- */
+async function renderCatalogPdf(plan, edition, progress = () => {}) {
+  const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on);
+  catalogNumber(plan.rows);
+  const firstPage = new Map(); for (const r of rows) if (r.id && !firstPage.has(r.id)) firstPage.set(r.id, r.page);
+  const dwgPage = new Map(); for (const r of rows) if (r.kind === 'dwg' && !dwgPage.has(r.id)) dwgPage.set(r.id, r.page);
+  const ver = document.querySelector('meta[name="app-version"]')?.content || '';
+  const today = new Date().toISOString().slice(0, 10), product = m.model || m.name;
+  const images = [], imgIdx = new Map(), pages = [];
+  const loadImg = async url => { if (!imgIdx.has(url)) { imgIdx.set(url, images.length); images.push(await pdfLoadImage(url)); } return imgIdx.get(url); };
+  const L = 36, R = PDF_W - 36;
+  const band = (pg, sub) => {
+    pg.rect(0, PDF_H - 46, PDF_W, 46, PDF_RED);
+    pg.text(L, PDF_H - 30, product, { size: 16, bold: true, color: '1 1 1' });
+    pg.text(L + pdfTextW(product, 16, true) + 10, PDF_H - 30, 'SPARE PARTS LIST', { size: 10, bold: true, color: '1 1 1' });
+    pg.text(R, PDF_H - 30, sub, { size: 9, color: '1 1 1', align: 'right' });
+  };
+  const footer = (pg, no) => {
+    pg.line(L, 34, R, 34, '0.75 0.75 0.75', 0.5);
+    pg.text(L, 22, 'Bredal A/S · www.bredal.com', { size: 7.5, color: '0.4 0.4 0.4' });
+    pg.text(PDF_W / 2, 22, `Edition ${edition} · generated ${today}${ver ? ' · portal ' + ver : ''}`, { size: 7.5, color: '0.4 0.4 0.4', align: 'center' });
+    pg.text(R, 22, `Page ${no}`, { size: 8, bold: true, color: '0.25 0.25 0.25', align: 'right' });
+  };
+  let n = 0;
+  for (const r of rows) {
+    progress(`Page ${r.page} of ${rows.at(-1).page + rows.at(-1).pages - 1}: ${r.title}`);
+    if (r.kind === 'cover' || r.kind === 'back') {
+      const pg = new PdfPage(), k = await loadImg(r.kind === 'cover' ? cfg.cover : cfg.back);
+      pg.image(k, images[k], { x: 0, y: 0, w: PDF_W, h: PDF_H });
+      if (r.kind === 'cover') pg.text(PDF_W - 62, PDF_H * 0.62, `EDITION ${edition}`, { size: 11, bold: true, color: '1 1 1', align: 'right' });
+      pages.push(pg);
+    } else if (r.kind === 'dwg') {
+      const a = asm.get(r.id), s = a?.sheets?.[r.sheet], pg = new PdfPage();
+      if (s) { const k = await loadImg(s.image); pg.image(k, images[k], { x: 8, y: 16, w: PDF_W - 16, h: PDF_H - 24 }); }
+      pg.text(PDF_W / 2, 6, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
+      pages.push(pg);
+    } else if (r.kind === 'bom') {
+      const a = asm.get(r.id), items = a?.items || [];
+      for (let p = 0; p < r.pages; p++) {
+        const pg = new PdfPage(), no = r.page + p;
+        band(pg, `Edition ${edition}`);
+        pg.text(L, PDF_H - 78, r.title + (p ? '  (continued)' : ''), { size: 15, bold: true, maxW: R - L });
+        const meta = [`Part no. ${r.number}`, `Rev. ${r.rev}`, dwgPage.has(r.id) ? `Drawing: page ${dwgPage.get(r.id)}` : 'Drawing: not included'];
+        pg.text(L, PDF_H - 95, meta.join('      '), { size: 9.5, color: '0.3 0.3 0.3' });
+        const cols = { item: L + 4, qty: L + 62, pn: L + 74, rev: L + 152, desc: L + 190, see: R - 4 }, top = PDF_H - 122, rh = 14;
+        pg.rect(L, top - 4, R - L, 18, '0.92 0.93 0.95');
+        pg.text(cols.item, top + 1, 'ITEM', { size: 8, bold: true });
+        pg.text(cols.qty, top + 1, 'QTY', { size: 8, bold: true, align: 'right' });
+        pg.text(cols.pn, top + 1, 'PART NUMBER', { size: 8, bold: true });
+        pg.text(cols.rev, top + 1, 'REV.', { size: 8, bold: true });
+        pg.text(cols.desc, top + 1, 'DESCRIPTION', { size: 8, bold: true });
+        pg.text(cols.see, top + 1, 'SEE PAGE', { size: 8, bold: true, align: 'right' });
+        items.slice(p * BOM_ROWS, (p + 1) * BOM_ROWS).forEach((i, k) => {
+          const y = top - 4 - (k + 1) * rh;
+          if (k % 2) pg.rect(L, y, R - L, rh, '0.975 0.978 0.985');
+          const sub = i.subAssembly, ty = y + 4;
+          pg.text(cols.item, ty, i.pos, { size: 9 });
+          pg.text(cols.qty, ty, i.qty, { size: 9, align: 'right' });
+          pg.text(cols.pn, ty, i.partNo, { size: 9, bold: !!sub });
+          pg.text(cols.rev, ty, i.rev || '—', { size: 9 });
+          pg.text(cols.desc, ty, i.part?.description || '', { size: 9, bold: !!sub, maxW: cols.see - 50 - cols.desc });
+          if (sub && firstPage.has(sub.id)) pg.text(cols.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 9, bold: true, color: PDF_RED, align: 'right' });
+          pg.line(L, y, R, y, '0.88 0.88 0.9', 0.4);
+        });
+        footer(pg, no); pages.push(pg);
+      }
+    } else if (r.kind === 'toc') {
+      const entries = catalogTocEntries(rows);
+      for (let p = 0; p < r.pages; p++) {
+        const pg = new PdfPage(), no = r.page + p;
+        band(pg, `Edition ${edition}`);
+        pg.text(L, PDF_H - 80, p ? 'Contents (continued)' : 'Contents', { size: 18, bold: true });
+        pg.text(L, PDF_H - 97, `Product structure of ${m.overview?.title || product}`, { size: 9.5, color: '0.3 0.3 0.3' });
+        const top = PDF_H - 124, rh = 16;
+        pg.text(L + 4, top, 'ASSEMBLY', { size: 8, bold: true }); pg.text(R - 150, top, 'PART NUMBER', { size: 8, bold: true });
+        pg.text(R - 64, top, 'REV.', { size: 8, bold: true }); pg.text(R - 4, top, 'PAGE', { size: 8, bold: true, align: 'right' });
+        pg.line(L, top - 5, R, top - 5, '0.6 0.6 0.6', 0.6);
+        entries.slice(p * TOC_ROWS, (p + 1) * TOC_ROWS).forEach((e, k) => {
+          const y = top - 5 - (k + 1) * rh + 5, x = L + 4 + e.depth * 14, top0 = e.depth === 0 && !e.extra;
+          pg.text(x, y, (e.depth ? '– ' : '') + e.title, { size: 9.5, bold: top0, maxW: R - 160 - x });
+          pg.text(R - 150, y, e.number, { size: 9.5 }); pg.text(R - 64, y, e.rev, { size: 9.5 });
+          pg.text(R - 4, y, firstPage.get(e.id), { size: 9.5, bold: true, align: 'right' });
+          pg.line(L, y - 5, R, y - 5, '0.9 0.9 0.92', 0.4);
+        });
+        footer(pg, no); pages.push(pg);
+      }
+    }
+    n++;
+  }
+  progress('Writing the PDF file…');
+  return pdfBuild(pages, images, `${product} spare parts list - edition ${edition}`);
+}
+
+/* ---- "Create catalog PDF": ask where to save first (needs the click), then build and write ---- */
+async function createCatalogPdf(machineId, override) {
+  const m = CATALOG.find(x => x.id === machineId) || CATALOG[0];
+  const edition0 = override?.edition, today = new Date().toISOString().slice(0, 10);
+  const name = `${String(m.model || m.name).replace(/[^\w-]+/g, '-')}_spare_parts_list_${today}.pdf`;
+  let handle = null;
+  if (window.showSaveFilePicker) {
+    try { handle = await window.showSaveFilePicker({ suggestedName: name, id: 'catalog-pdf', startIn: 'documents', types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] }); }
+    catch (e) { if (e.name === 'AbortError') return; handle = null; }
+  }
+  const box = document.createElement('div'); box.id = 'pdfprog';
+  box.innerHTML = '<div><b>Creating catalog PDF…</b><div class="muted small" id="pdfprogt">Collecting drawings and parts lists</div></div>';
+  document.body.appendChild(box);
+  try {
+    const plan = await catalogPlan(m.id);
+    if (override?.rows) { const by = new Map(plan.rows.map(r => [r.key, r])); plan.rows = override.rows.filter(r => by.has(r.key)).map(r => ({ ...by.get(r.key), on: r.on })); }
+    const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
+    if (!plan.rows.some(r => r.on)) throw new Error('No pages selected');
+    const blob = await renderCatalogPdf(plan, edition, t => { const el = $('#pdfprogt'); if (el) el.textContent = t; });
+    if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); toast(`Saved: ${handle.name} (${(blob.size / 1e6).toFixed(1)} MB)`); }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast(`Downloaded: ${name} (${(blob.size / 1e6).toFixed(1)} MB)`); }
+  } catch (er) { toast('PDF failed: ' + (er.message || er)); console.error(er); }
+  finally { box.remove(); }
+}
+
+/* ---- Administration › Catalog PDF: choose and order the pages ---- */
+async function adminCatalogPdf(head) {
+  const mid = (location.hash.match(/[?&]m=(\w+)/) || [])[1] || CATALOG[0].id;
+  $('#view').innerHTML = `<div class="card">${head}<p class="muted">Reading drawings and structure…</p></div>`;
+  const plan = await catalogPlan(mid), rows = plan.rows;
+  let edition = plan.cfg.edition || '';
+  const kindName = { cover: 'Cover', toc: 'Contents', dwg: 'Drawing', bom: 'Parts list', back: 'Back cover' };
+  const thumbOf = r => r.kind === 'cover' ? plan.cfg.cover : r.kind === 'back' ? plan.cfg.back : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet]?.image : null;
+  const render = () => {
+    const total = catalogNumber(rows);
+    $('#cptb').innerHTML = rows.map((r, i) => `<tr class="${r.on ? '' : 'off'} ${r.kind === 'dwg' && r.sheet === 0 ? 'grpstart' : ''}" data-i="${i}">
+      <td><input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} title="Include this page"></td>
+      <td class="num">${r.on ? (r.pages > 1 ? `${r.page}–${r.page + r.pages - 1}` : r.page) : '<span class="muted">—</span>'}</td>
+      <td>${thumbOf(r) ? `<img class="cpthumb" src="${thumbOf(r)}" alt="">` : `<span class="cpthumb ph">${r.kind === 'bom' ? '☰' : '≡'}</span>`}</td>
+      <td><span class="badge ${r.kind === 'dwg' ? 'b-asm' : r.kind === 'bom' ? 'b-part' : 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sp' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
+      <td style="padding-left:${8 + (r.depth || 0) * 16}px">${esc(r.title)}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}</td>
+      <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
+      <td class="nowrap"><button class="btn sm" data-mv="${i}" data-d="-1" ${i ? '' : 'disabled'} title="Move up">↑</button><button class="btn sm" data-mv="${i}" data-d="1" ${i < rows.length - 1 ? '' : 'disabled'} title="Move down">↓</button></td></tr>`).join('');
+    $('#cpsum').textContent = `${rows.filter(r => r.on).length} of ${rows.length} items ticked · ${total} PDF pages`;
+  };
+  const admin = can('admin');
+  $('#view').innerHTML = `<div class="card">${head}
+    <div class="toolbar"><b>${esc(plan.m.name)}</b><span class="muted small">— the pages come from your drawings and the product structure; untick what should not go in, move pages with ↑ ↓</span><span style="flex:1"></span>
+      <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:110px"></label></div>
+    <div class="toolbar"><button class="btn" data-cp="all">Tick all</button><button class="btn" data-cp="none">Untick all</button><button class="btn" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
+      <span id="cpsum" class="muted small"></span><span style="flex:1"></span>
+      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
+    ${plan.cfg.savedAt ? `<p class="muted small">Selection saved ${esc(plan.cfg.savedAt.slice(0, 16).replace('T', ' '))}${plan.cfg.savedBy ? ' by ' + esc(plan.cfg.savedBy) : ''}. New drawings added to the structure later appear automatically (marked “new”).</p>` : '<p class="muted small">Not saved yet — showing the full product structure.</p>'}
+    <div style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th></th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
+  render();
+  $('#cped').oninput = e => { edition = e.target.value.trim(); };
+  $('#view').onclick = async e => {
+    const on = e.target.closest('[data-on]'), mv = e.target.closest('[data-mv]'), cp = e.target.closest('[data-cp]');
+    if (on) { rows[+on.dataset.on].on = on.checked; render(); return; }
+    if (mv) { const i = +mv.dataset.mv, j = i + +mv.dataset.d; if (j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; render(); return; }
+    if (!cp) return;
+    const c = cp.dataset.cp;
+    if (c === 'all' || c === 'none') { rows.forEach(r => r.on = c === 'all'); render(); }
+    if (c === 'reset' && confirm('Go back to the full product structure order? (Not saved until you press Save selection.)')) {
+      const fresh = await catalogPlan(plan.m.id, { ignoreSaved: true });
+      rows.length = 0; rows.push(...fresh.rows);
+      render();
+    }
+    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition } }); toast('Selection saved'); }
+    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition });
+  };
+}
