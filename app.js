@@ -276,24 +276,35 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
   const img = sheet.rotate === 90
     ? `<image href="${esc(sheet.image)}" x="0" y="0" width="${H}" height="${W}" transform="translate(${W},0) rotate(90)"/>`
     : `<image href="${esc(sheet.image)}" x="0" y="0" width="${W}" height="${H}"/>`;
-  const hs = (sheet.hotspots || []).map(h => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}" data-pos="${h.pos}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/></g>`).join('');
+  const hs = (sheet.hotspots || []).map((h, i) => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}${editMode && editMode.sel === i ? ' picked' : ''}" data-pos="${h.pos}" data-i="${i}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/>${editMode ? `<text text-anchor="middle" dy="4.5">${h.pos}</text>` : ''}</g>`).join('');
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${hs}</svg>
     <div class="zoom noprint"><button data-z="1.3" title="Zoom in">+</button><button data-z="0.77" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button></div>
-    <div class="hint noprint">${editMode ? 'Pick a position in the list, then click its balloon on the drawing' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
-  const svg = $('svg', host); let vb = [0, 0, W, H];
-  const setVB = () => svg.setAttribute('viewBox', vb.join(' '));
+    <div class="hint noprint">${editMode ? 'Click drawing: add balloon for the chosen line (hold Shift to stay on the line) · Click a balloon: select it · Drag it: move · Delete key: remove · Ctrl+Z: undo' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
+  const svg = $('svg', host), vbKey = sheet.image + '|' + W + '|' + H; let vb = editMode && host._vbKey === vbKey && host._vb ? [...host._vb] : [0, 0, W, H];
+  const setVB = () => { svg.setAttribute('viewBox', vb.join(' ')); host._vb = vb; host._vbKey = vbKey; }; setVB();
   const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const ox = (r.width * s - vb[2]) / 2, oy = (r.height * s - vb[3]) / 2; return [vb[0] + (cx - r.left) * s - ox, vb[1] + (cy - r.top) * s - oy]; };
   const zoom = (f, cx, cy) => { if (!f) { vb = [0, 0, W, H]; return setVB(); } const r = svg.getBoundingClientRect(); const [px, py] = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2); const nw = Math.min(W * 1.5, Math.max(60, vb[2] / f)); const k = nw / vb[2]; vb = [px - (px - vb[0]) * k, py - (py - vb[1]) * k, nw, vb[3] * k]; setVB(); };
   svg.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
   $$('.zoom button', host).forEach(b => b.onclick = () => zoom(+b.dataset.z));
-  let drag = null, moved = false;
-  svg.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, vb: [...vb] }; moved = false; });
-  const onMove = e => { if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s; if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; svg.classList.add('panning'); } vb = [drag.vb[0] - dx, drag.vb[1] - dy, vb[2], vb[3]]; setVB(); };
-  const onUp = () => { drag = null; svg.classList.remove('panning'); };
-  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+  let drag = null, moved = false, bdrag = null;
+  svg.addEventListener('pointerdown', e => {
+    const g = editMode && e.target.closest('.hs');
+    if (g) { bdrag = { i: +g.dataset.i, g, x: e.clientX, y: e.clientY }; moved = false; e.preventDefault(); return; }
+    drag = { x: e.clientX, y: e.clientY, vb: [...vb] }; moved = false;
+  });
+  const onMove = e => {
+    if (bdrag) { if (Math.abs(e.clientX - bdrag.x) + Math.abs(e.clientY - bdrag.y) > 3) moved = true; if (moved) { const [x, y] = toSvg(e.clientX, e.clientY); bdrag.g.setAttribute('transform', `translate(${x},${y})`); } return; }
+    if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s; if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; svg.classList.add('panning'); } vb = [drag.vb[0] - dx, drag.vb[1] - dy, vb[2], vb[3]]; setVB(); };
+  const onUp = e => {
+    if (bdrag) { const b = bdrag; bdrag = null; if (moved) { const [x, y] = toSvg(e.clientX, e.clientY); editMode.move(b.i, +(Math.min(1, Math.max(0, x / W))).toFixed(4), +(Math.min(1, Math.max(0, y / H))).toFixed(4)); } else editMode.select(b.i); moved = true; return; }
+    drag = null; svg.classList.remove('panning');
+  };
+  // the editor repaints often: drop the listeners of the previous drawing
+  host._off?.(); window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+  host._off = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
   svg.addEventListener('click', e => {
     if (moved) return;
-    if (editMode) { const [x, y] = toSvg(e.clientX, e.clientY); return editMode(+(x / W).toFixed(4), +(y / H).toFixed(4)); }
+    if (editMode) { if (e.target.closest('.hs')) return; const [x, y] = toSvg(e.clientX, e.clientY); return editMode.add(+(x / W).toFixed(4), +(y / H).toFixed(4), e.shiftKey); }
     const g = e.target.closest('[data-pos]'); if (g && onPick) onPick(+g.dataset.pos);
   });
   svg.addEventListener('mouseover', e => { const g = e.target.closest('[data-pos]'); if (g && !editMode) highlight(+g.dataset.pos); });
@@ -561,18 +572,36 @@ async function adminDrawings(head) {
   const a = await api('/api/assemblies/' + sel);
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
   const sheet = a.sheets?.[si];
-  let curPos = a.items[0]?.pos; const hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
-  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><select id="asel">${all.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+  let curPos = a.items[0]?.pos; let hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
+  let pick = -1; const undo = [], saved = JSON.stringify(hs);
+  const change = fn => { undo.push(JSON.stringify(hs)); if (undo.length > 100) undo.shift(); fn(); paint(); };
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><select id="asel">${all.map(x => `<option value="${x.id}" ${x.id === pick ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
     ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
-    <label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button><span class="grow"></span><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
+    <label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloon (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
     <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
     <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th title="Revision of the referenced part / assembly drawing. A line links to a sub-assembly only when number + revision match.">Rev.</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
-    <p class="muted small">Balloons were detected automatically when the parts book was imported. To fix or add one: pick the position in the list and click on the drawing. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
+    <p class="muted small">Balloons were detected automatically when the parts book was imported. Pick a line in the list and click on the drawing to add a balloon (a line can have several — hold Shift to add more without jumping to the next line). Click a balloon to select it, drag to move it, Delete key or 🗑 to remove it, ✖ in the list removes all balloons of that line. Nothing is stored until you press Save. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
   const paint = () => {
-    if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: (x, y) => { const h = hs.find(h => h.pos === curPos); if (h) Object.assign(h, { x, y }); else hs.push({ pos: curPos, x, y }); const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; paint(); } });
+    if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: {
+      sel: pick,
+      add: (x, y, stay) => { if (curPos == null) return; change(() => { hs.push({ pos: curPos, x, y }); pick = hs.length - 1; if (!stay) { const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; } }); },
+      select: i => { pick = i; curPos = hs[i]?.pos ?? curPos; paint(); $(`#hpl tr[data-hpos="${curPos}"]`)?.scrollIntoView({ block: 'nearest' }); },
+      move: (i, x, y) => change(() => { Object.assign(hs[i], { x, y }); pick = i; curPos = hs[i].pos; })
+    } });
     else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
-    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'sel' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td><input class="lrev" data-pos="${i.pos}" value="${esc(lineRevs[i.pos] ?? i.rev ?? '')}" placeholder="—" size="4"></td><td>${hs.some(h => h.pos === i.pos) ? '✔' : '<span class="badge b-warn">missing</span>'}</td></tr>`).join('');
+    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td><input class="lrev" data-pos="${i.pos}" value="${esc(lineRevs[i.pos] ?? i.rev ?? '')}" placeholder="—" size="4"></td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
     highlight(curPos);
+    const dirty = JSON.stringify(hs) !== saved; $('[data-act=hdel]').disabled = pick < 0 || !hs[pick]; $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
+    $('[data-act=hsave]').textContent = dirty ? 'Save balloons + revisions •' : 'Save balloons + revisions';
+  };
+  const delSel = () => { if (pick < 0 || !hs[pick]) return; change(() => { hs.splice(pick, 1); pick = -1; }); };
+  const doUndo = () => { if (!undo.length) return; hs = JSON.parse(undo.pop()); pick = -1; paint(); };
+  document.onkeydown = e => {
+    if (!$('#hpl')) { document.onkeydown = null; return; }   // left the editor
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); delSel(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); }
+    else if (e.key === 'Escape') { pick = -1; paint(); }
   };
   paint();
   $('#view').oninput = e => { if (e.target.classList.contains('lrev')) lineRevs[e.target.dataset.pos] = e.target.value; };
@@ -585,7 +614,11 @@ async function adminDrawings(head) {
     await api('/api/admin/assemblies/' + a.id, { body: { image: dataUrl, ...dim } }); sessionStorage.setItem('editSheet', (a.sheets || []).length); toast('Drawing uploaded — now place the balloons'); adminDrawings(head);
   };
   $('#view').onclick = async e => {
-    const tr = e.target.closest('tr[data-hpos]'); if (tr) { curPos = +tr.dataset.hpos; paint(); }
+    const clr = e.target.closest('[data-clr]'); if (clr) { const p = +clr.dataset.clr; change(() => { hs = hs.filter(h => h.pos !== p); pick = -1; }); return; }
+    if (e.target.closest('[data-act=hdel]')) return delSel();
+    if (e.target.closest('[data-act=hundo]')) return doUndo();
+    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved balloon changes?')) { undo.length = 0; hs = JSON.parse(saved); pick = -1; paint(); } return; }
+    const tr = e.target.closest('tr[data-hpos]'); if (tr && !e.target.closest('input')) { curPos = +tr.dataset.hpos; pick = -1; paint(); }
     if (e.target.closest('[data-act=hsave]')) { await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: hs } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
     if (e.target.closest('#newrev')) newRevision(a, head);
   };

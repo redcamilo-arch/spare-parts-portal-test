@@ -222,3 +222,9 @@ table.cplist tr.grpstart td{border-top:2px solid #e5e7eb}
 table.cmp td,table.cmp th{padding:4px 8px;font-size:12.5px}
 table.cmp tr.st-added td{background:#ecfdf5}table.cmp tr.st-removed td{background:#fef2f2;text-decoration:line-through;color:#991b1b}
 table.cmp tr.st-changed td{background:#fffbeb}
+
+/* balloon editor */
+.hs text{font:bold 11px system-ui,sans-serif;fill:#713f12;pointer-events:none}.hs.asm text{fill:#14532d}
+.hs.picked circle{stroke:#dc2626!important;stroke-width:3.5!important;fill:rgba(248,113,113,.45)!important}
+#draw .hs{touch-action:none}
+.lnk.hclr{border:0;background:none;color:var(--muted,#888);cursor:pointer;padding:0 3px}.lnk.hclr:hover{color:#dc2626}
