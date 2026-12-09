@@ -99,7 +99,7 @@ function buildTree(m, asmId) {
     return (n.children || []).some(c => find(c, [...trail, id])); };
   find(o.id, []);
   const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}">
-      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tr">${esc(n.rev)}</span></a>`;
+      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr">${esc(n.rev)}</span></a>`;
   const node = (id, depth, trail) => {
     const n = all.get(id); if (!n || trail.includes(id)) return '';
     const kids = (n.children || []).filter(c => all.has(c) && !trail.includes(c)), key = [...trail, id].join('/');
@@ -108,7 +108,7 @@ function buildTree(m, asmId) {
     return `<details class="tnode" data-tkey="${key}" ${open ? 'open' : ''}><summary>${row(n, depth, true, key)}</summary>${kids.map(c => node(c, depth + 1, [...trail, id])).join('')}</details>`;
   };
   const loose = m.assemblies.filter(x => !x.linked);
-  return `<div class="thead"><span>Name</span><span>Rev.</span></div>
+  return `<div class="thead"><span class="tt">Name</span><span class="tp">Part no.</span><span class="tr">Rev.</span></div>
     <div class="tgrp">Product</div>${node(o.id, 0, [])}
     ${loose.length ? `<div class="tgrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${loose.map(x => node(x.id, 0, ['nl'])).join('')}` : ''}`;
 }
@@ -121,7 +121,12 @@ function initTree(host) {
     const tw = e.target.closest('.tw[data-tkey]'); if (!tw) return;
     e.preventDefault(); e.stopPropagation(); const d = tw.closest('details'); d.open = !d.open;
   }, true);
-  host.querySelectorAll('details.tnode > summary').forEach(s => s.addEventListener('click', e => { if (!e.target.closest('.tw')) e.preventDefault(); }));
+  // clicking the name must open the drawing (and not toggle the branch): cancel the summary toggle, then navigate ourselves
+  host.querySelectorAll('details.tnode > summary').forEach(s => s.addEventListener('click', e => {
+    if (e.target.closest('.tw')) return;
+    e.preventDefault(); const a = e.target.closest('a.tn'); if (!a) return;
+    const h = a.getAttribute('href'); if (location.hash !== h) location.hash = h; else route();
+  }));
   host.querySelector('a.tn.active')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -187,7 +192,7 @@ function highlight(pos) { $$('#draw .hs').forEach(el => el.classList.toggle('on'
 
 /* ---- Drawing sheet (exported from the parts book / CAD) with clickable balloons ---- */
 /* resizable columns (Structure | Drawing | Parts list), widths remembered in localStorage */
-const LAYOUT_KEY = 'sp-layout-v1', LAYOUT_DEF = { tree: 280, bom: 560, left: 0, right: 0 };
+const LAYOUT_KEY = 'sp-layout-v2', LAYOUT_DEF = { tree: 380, bom: 560, left: 0, right: 0 };
 function initGutters(v) {
   if (!v) return;
   let L; try { L = { ...LAYOUT_DEF, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') }; } catch { L = { ...LAYOUT_DEF }; }
