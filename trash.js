@@ -10,7 +10,14 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clone = x => JSON.parse(JSON.stringify(x));
 
+  function logRev(db, action, a, detail, by) {   // revision log (newest last, keeps the last 5000)
+    db.revLog ??= [];
+    db.revLog.push({ at: new Date().toISOString(), action, id: a.id, number: a.number, rev: a.rev, title: a.title || '', detail: String(detail || '').slice(0, 200), by: String(by || '').slice(0, 80) });
+    if (db.revLog.length > 5000) db.revLog.splice(0, db.revLog.length - 5000);
+  }
   function add(db, type, label, data, by) {
+    if (type === 'assembly') logRev(db, 'deleted', data.assembly, 'moved to the bin (Administration › Deleted)', by);
+    if (type === 'sheet') { const a = db.assemblies.find(x => x.id === data.assemblyId); if (a) logRev(db, 'page deleted', a, 'drawing page ' + (data.index + 1) + ' moved to the bin', by); }
     db.trash ??= [];
     const e = { tid: uid(), type, label, at: new Date().toISOString(), by: String(by || '').slice(0, 80), data: clone(data) };
     db.trash.push(e);
@@ -41,7 +48,7 @@
     return [i, db.trash[i]];
   }
 
-  function restore(db, tid, { linkAssemblies }) {
+  function restore(db, tid, { linkAssemblies, by }) {
     const [i, e] = take(db, tid), d = e.data, fail = (msg) => { const er = new Error(msg); er.status = 409; throw er; };
     if (e.type === 'assembly') {
       if (db.assemblies.some(a => a.id === d.assembly.id)) fail(`${d.assembly.number} rev ${d.assembly.rev} exists again — delete or rename that one first`);
@@ -58,6 +65,8 @@
       if (pt.image) fail(`Part ${d.partNo} already has a new picture — delete that one first`);
       pt.image = d.image;
     }
+    if (e.type === 'assembly') logRev(db, 'restored', d.assembly, 'restored from the bin', by);
+    if (e.type === 'sheet') { const a = db.assemblies.find(x => x.id === d.assemblyId); if (a) logRev(db, 'page restored', a, 'drawing page restored from the bin', by); }
     db.trash.splice(i, 1);
     return { ok: true, restored: e.label };
   }

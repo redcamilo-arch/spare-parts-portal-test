@@ -41,7 +41,10 @@ window.STATIC_SITE = true;
     fresh = bundle.db;
     const saved = localStorage.getItem(DB_KEY);
     db = saved ? JSON.parse(saved) : structuredClone(fresh);
-    if (saved && JSON.parse(saved).builtAt !== fresh.builtAt) db = structuredClone(fresh); // new version published
+    // a new version keeps the data entered in this browser (only "Reset demo data" goes back to the original)
+    if (saved && db.builtAt !== fresh.builtAt) { try { localStorage.setItem(DB_KEY + '-before-' + String(db.builtAt || 'old').slice(0, 19), saved); } catch {} db.builtAt = fresh.builtAt; }
+    for (const k of ['machines', 'assemblies', 'parts', 'customers', 'users', 'orders']) if (!db[k]) db[k] = structuredClone(fresh[k]);
+    window.BomImport.linkAll(db.assemblies);
   }
   const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { console.warn('Could not save demo data', e); } };
 
@@ -102,7 +105,7 @@ window.STATIC_SITE = true;
   /* revisions (same rules as the server): a BOM line links to a sub-assembly only on an exact number_rev match */
   const fmtRev = r => (r === null || r === undefined || r === '') ? null : /^\d+$/.test(String(r)) ? String(r).padStart(3, '0') : String(r).toUpperCase();
   const asmId = (n, r) => `${n}_${r ?? '000'}`;
-  function linkAssemblies() { const ids = new Set(db.assemblies.map(a => a.id)); for (const a of db.assemblies) for (const i of a.items) { const id = i.rev ? asmId(i.partNo, i.rev) : null; if (id && id !== a.id && ids.has(id)) i.assemblyId = id; else delete i.assemblyId; } }
+  function linkAssemblies() { window.BomImport.linkAll(db.assemblies); }   // same rule as the server
   const isLinked = a => db.machines.some(m => m.overviewId === a.id) || db.assemblies.some(x => x.items.some(i => i.assemblyId === a.id));
   const findAssembly = id => db.assemblies.find(a => a.id === id) || (s => s.find(isLinked) || s.sort((x, y) => String(y.rev).localeCompare(String(x.rev)))[0])(db.assemblies.filter(a => a.number === id));
   /** every revision of a part/assembly number: its drawings (linked or not) + every BOM line that references a revision */
@@ -235,8 +238,12 @@ window.STATIC_SITE = true;
       save(); return publicUser(x);
     }
     if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
+    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)$/))) { need(u, 'admin'); try { const r = window.BomImport.editMachine(db, m[1], b); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/top$/))) { need(u, 'admin'); try { const r = window.BomImport.setTop(db, m[1], b.assemblyId, u.name || u.email); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/bom$/))) { need(u, 'admin'); try { const r = window.BomImport.saveBom(db, m[1], b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if (p === '/api/admin/revlog') { need(u, ...STAFF); return (db.revLog || []).slice().reverse(); }
     if (p === '/api/admin/trash') { need(u, 'admin'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
-    if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies, by: u.name || u.email }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if (p === '/api/admin/import/log') { need(u, 'admin'); return (db.importLog || []).slice().reverse(); }
     /* printed spare-parts list (PDF): cover/back images + the saved page selection per product */
     if ((m = p.match(/^\/api\/catalog-pdf\/(\w+)$/))) {
@@ -281,6 +288,7 @@ window.STATIC_SITE = true;
       const a = { id, number, rev, title: String(b.title || base?.title || number), machineId, pages: [], note: base ? `Parts list copied from rev ${base.rev} — verify positions against the new drawing.` : '',
         sheets: [{ image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: '1', hotspots: [] }], items: base ? structuredClone(base.items).map(({ assemblyId, ...i }) => i) : [] };
       db.assemblies.push(a); db.machines.find(x => x.id === machineId)?.assemblyIds.push(id); linkAssemblies();
+      window.BomImport.logRev(db, 'created', a, 'new revision from a drawing upload' + (base ? ' (parts list copied from rev ' + base.rev + ')' : ''), u.name || u.email);
       if (!db.parts[number]) db.parts[number] = { partNo: number, description: a.title, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: 'In-house production', leadDays: 15 };
       save(); return a;
     }

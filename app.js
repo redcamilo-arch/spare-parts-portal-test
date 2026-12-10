@@ -76,11 +76,11 @@ function route() {
   if (!ME) return;
   const [p, qs] = location.hash.slice(2).split('?'); const parts = p.split('/'); const q = new URLSearchParams(qs || '');
   const R = {
-    catalog: () => viewCatalog(parts[1], q.get('pos'), +q.get('sheet') || 0), search: () => viewSearch(q.get('q') || ''), cart: viewCart,
+    catalog: () => parts[1] ? viewCatalog(parts[1], q.get('pos'), +q.get('sheet') || 0) : viewForside(), search: () => viewSearch(q.get('q') || ''), cart: viewCart,
     orders: () => viewOrders(q.get('status')), order: () => viewOrder(parts[1]), warehouse: () => viewOrders('accepted,picking', 'Warehouse — orders to pick and ship'),
     accounting: viewAccounting, admin: () => viewAdmin(parts[1]), account: viewAccount,
   };
-  $('#view').classList.toggle('wide', !R[parts[0]] || parts[0] === 'catalog');
+  $('#view').classList.toggle('wide', parts[0] === 'catalog' && !!parts[1]);
   (R[parts[0]] || R.catalog)().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 
@@ -160,7 +160,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <div class="gutter" data-g="bom" title="Drag to resize · double-click to reset"></div>
     <section class="bompanel"><div class="bomhead">Parts list <span class="muted small">(${a.items.length} lines)</span></div>
       <div class="bom"><table class="rcols">${bomHead(staff)}
-        <tbody>${m && a.id === m.overviewId && a.self ? selfRow(a, staff) : ''}${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : '<span class="muted">—</span>'}</td>
+        <tbody>${m && a.id === m.overviewId && a.self ? selfRow(a, staff) : ''}${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : i.subAssembly ? `<span class="autorev" title="No revision in the parts list — linked automatically to the newest revision">${esc(i.subAssembly.rev)}<sup>auto</sup></span>` : '<span class="muted">—</span>'}</td>
           <td>${i.subAssembly ? `<a href="#/catalog/${i.subAssembly.id}">📂 ${esc(i.part.description)} ›</a>` : esc(i.part.description)}</td><td class="num">${i.qty}</td>
           ${staff ? `<td class="num">${money(i.part.cost)}</td><td class="num">${money(i.part.listPrice)}</td><td class="num">${i.part.stock}</td><td>${esc(i.part.location)}</td>` : `<td class="num">${money(i.part.yourPrice)}</td>`}
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -543,10 +543,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['trash', '🗑 Deleted', can('admin')]].filter(t => t[2]);
+  const tabs = [['forside', '🏠 Forside', can('admin')], ['top', '★ Top level', can('admin')], ['bomed', '✏ BOM editor', can('admin')], ['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['revlog', 'Revision log', true], ['trash', '🗑 Deleted', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -602,8 +602,29 @@ async function adminUsers(head) {
   </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`, async f => { f.active = f.active === 'true'; await api('/api/admin/users', { body: f }); toast('Saved'); adminUsers(head); });
   $('#view').onclick = e => { if (e.target.closest('[data-act=unew]')) form(null); const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid)); };
 }
+/* drawing picker used by the editors: aligned columns (number · rev · title), product tops first */
+function asmPicker(list, sel, id = 'asel') {
+  const nb = '\u00a0', pad = (t, n) => String(t).padEnd(n, nb).replace(/ /g, nb);
+  const w = Math.max(10, ...list.map(d => String(d.number).length));
+  const opt = d => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(pad(d.number, w + 2) + pad(d.rev, 5) + d.title)}</option>`;
+  const tops = list.filter(d => d.overview), linked = list.filter(d => !d.overview && d.linked), loose = list.filter(d => !d.overview && !d.linked);
+  const prod = d => (CATALOG.find(m => m.overviewId === d.id) || {}).name;
+  return `<select id="${id}" class="asmpick">
+    ${tops.length ? `<optgroup label="★ Top level (product)">${tops.map(d => opt({ ...d, title: d.title + (prod(d) ? '  — ' + prod(d) : '') })).join('')}</optgroup>` : ''}
+    ${linked.length ? `<optgroup label="Assemblies">${linked.map(opt).join('')}</optgroup>` : ''}
+    ${loose.length ? `<optgroup label="Not linked drawings">${loose.map(opt).join('')}</optgroup>` : ''}</select>`;
+}
+/* revision choice for a BOM line: auto (newest) or one of the existing revisions of that number */
+function revSelect(partNo, cur, drawings, attrs) {
+  const revs = drawings.filter(d => d.number === partNo).map(d => d.rev);
+  if (!revs.length && !cur) return '<span class="muted">—</span>';
+  const newest = revs.slice().sort((x, y) => String(y).localeCompare(String(x), 'en', { numeric: true }))[0];
+  const all = [...new Set([...revs, ...(cur ? [cur] : [])])].sort((x, y) => String(x).localeCompare(String(y), 'en', { numeric: true }));
+  return `<select ${attrs}><option value="" ${!cur ? 'selected' : ''}>${newest ? `auto (${esc(newest)})` : '—'}</option>${all.map(r => `<option value="${esc(r)}" ${r === cur ? 'selected' : ''}>${esc(r)}${revs.includes(r) ? '' : ' (no drawing)'}</option>`).join('')}</select>`;
+}
 async function adminDrawings(head) {
-  const all = CATALOG.flatMap(m => [{ id: m.overviewId, label: `${m.model} › ${m.overview ? `${m.overview.title} (${m.overview.number} rev ${m.overview.rev}) — top level` : 'Top level'}` }, ...m.assemblies.map(a => ({ id: a.id, label: `${m.model} › ${a.title} (${a.number} rev ${a.rev})${a.linked ? '' : ' — not linked'}` }))]);
+  const drawings = await api('/api/admin/drawings');
+  const all = drawings;
   const sel = sessionStorage.getItem('editAsm') || all[0].id;
   const a = await api('/api/assemblies/' + sel);
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
@@ -611,7 +632,7 @@ async function adminDrawings(head) {
   let curPos = a.items[0]?.pos; let hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
   let pick = -1; const undo = [], saved = JSON.stringify(hs);
   const change = fn => { undo.push(JSON.stringify(hs)); if (undo.length > 100) undo.shift(); fn(); paint(); };
-  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><select id="asel">${all.map(x => `<option value="${x.id}" ${x.id === pick ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar">${asmPicker(all, sel)}
     ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
     <label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloon (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
     <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
@@ -625,7 +646,7 @@ async function adminDrawings(head) {
       move: (i, x, y) => change(() => { Object.assign(hs[i], { x, y }); pick = i; curPos = hs[i].pos; })
     } });
     else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
-    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td><input class="lrev" data-pos="${i.pos}" value="${esc(lineRevs[i.pos] ?? i.rev ?? '')}" placeholder="—" size="4"></td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
+    $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td>${revSelect(i.partNo, lineRevs[i.pos] ?? i.rev ?? '', drawings, `class="lrev" data-pos="${i.pos}"`)}</td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
     highlight(curPos);
     const dirty = JSON.stringify(hs) !== saved; $('[data-act=hdel]').disabled = pick < 0 || !hs[pick]; $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
     $('[data-act=hsave]').textContent = dirty ? 'Save balloons + revisions •' : 'Save balloons + revisions';
@@ -640,7 +661,7 @@ async function adminDrawings(head) {
     else if (e.key === 'Escape') { pick = -1; paint(); }
   };
   paint();
-  $('#view').oninput = e => { if (e.target.classList.contains('lrev')) lineRevs[e.target.dataset.pos] = e.target.value; };
+  $('#view').oninput = $('#view').onchange = e => { if (e.target.classList.contains('lrev')) lineRevs[e.target.dataset.pos] = e.target.value; };
   $('#asel').onchange = e => { sessionStorage.setItem('editAsm', e.target.value); sessionStorage.removeItem('editSheet'); adminDrawings(head); };
   if ($('#ssel')) $('#ssel').onchange = e => { sessionStorage.setItem('editSheet', e.target.value); adminDrawings(head); };
   $('#aimg').onchange = async e => {
@@ -1263,6 +1284,8 @@ const BOM_COLS = {
   qty: ['qty', 'antal', 'quantity', 'stk', 'amount'],
   partNo: ['partnumber', 'partno', 'partnr', 'varenummer', 'varenr', 'vare', 'number', 'articleno', 'artikelnr'],
   rev: ['rev', 'revision', 'revnr'],
+  descriptionDA: ['descriptiondk', 'descriptionda', 'beskrivelsedk', 'beskrivelseda', 'danish', 'dansk'],
+  parent: ['parentitemno', 'parentitem', 'parentno', 'parent', 'parentnumber', 'overordnet'],
   description: ['description', 'beskrivelse', 'desc', 'betegnelse', 'text', 'tekst', 'name', 'navn'],
 };
 const colNorm = s => String(s ?? '').toLowerCase().replace(/[\s._\-#:]/g, '');
@@ -1339,9 +1362,9 @@ function bomFromRows(rows) {
       let partNo = get('partNo').replace(/\.0+$/, ''); if (!partNo) return;
       const qtyS = get('qty'), qty = Number(qtyS.replace(',', '.'));
       if (!qtyS || !Number.isFinite(qty)) errors.push(`Row ${h + k + 2}: QTY “${qtyS}” is not a number (${partNo})`);
-      lines.push({ pos: get('pos').replace(/\.0+$/, '') || String(lines.length + 1), qty, partNo, rev: bomRev(get('rev').replace(/\.0+$/, '')), description: get('description') });
+      lines.push({ pos: get('pos').replace(/\.0+$/, '') || String(lines.length + 1), qty, partNo, rev: bomRev(get('rev').replace(/\.0+$/, '')), description: get('description'), descriptionDA: get('descriptionDA'), parent: get('parent').replace(/\.0+$/, '') });
     });
-    const found = Object.keys(idx).map(k => ({ pos: 'ITEM', qty: 'QTY', partNo: 'PART NUMBER', rev: 'REV', description: 'DESCRIPTION' })[k]);
+    const found = Object.keys(idx).map(k => ({ pos: 'ITEM', qty: 'QTY', partNo: 'PART NUMBER', rev: 'REV', description: 'DESCRIPTION', descriptionDA: 'DESCRIPTION (DK)', parent: 'PARENT' })[k]);
     return { lines, errors, columns: found };
   }
   throw new Error('No header row found — the file needs at least the columns PART NUMBER (or VARENUMMER) and QTY (or ANTAL)');
@@ -1383,7 +1406,7 @@ async function adminImport(head) {
       <div class="small muted">${j.done.lines} lines · ${j.done.linked} linked sub-assemblies${j.done.createdParts.length ? ` · ${j.done.createdParts.length} new part numbers created` : ''}${j.done.descChanged?.length ? ` · ${j.done.descChanged.length} description${j.done.descChanged.length > 1 ? 's' : ''} updated` : ''}${j.done.product ? ` · product “${esc(j.done.product)}”` : ''}</div></div>`;
     const d = j.diff, opts = j.top ? topOptions(j) : null;
     return `<div class="impcard ${j.existing ? 'warn' : ''}"><div class="imphead"><b>${esc(j.file)}</b>
-        <span>→ <b>${esc(j.number)} rev ${esc(j.rev)}</b>${j.top ? ' <span class="badge b-info">TOP LEVEL</span>' : ''}</span>
+        <span>→ <b>${esc(j.number)} rev ${esc(j.rev)}</b>${j.top ? ` <span class="badge b-info" ${j.autoTop ? 'title="Recognised as the top level of a product (its number is a product top)"' : ''}>TOP LEVEL${j.autoTop ? ' (recognised)' : ''}</span>` : ''}</span>
         ${j.existing ? '<span class="badge b-warn">⚠ already exists</span>' : '<span class="badge b-ok">new</span>'}<span style="flex:1"></span>
         <button class="btn sm" data-imp="view" data-i="${i}">👁 View ${j.existing ? 'and compare ' : ''}BOM</button></div>
       <div class="small">${j.lines.length} lines · ${j.subs} sub-assemblies (${j.linked} linked to a drawing) · ${j.newParts.length ? `<b>${j.newParts.length} new part numbers</b> will be created` : 'all part numbers exist'}${j.descChanges.length ? ` · <b>${j.descChanges.length} description${j.descChanges.length > 1 ? 's' : ''} will be updated</b> <span class="muted">(${j.descChanges.slice(0, 3).map(l => esc(l.partNo) + ': “' + esc(l.description) + '”').join(', ')}${j.descChanges.length > 3 ? ' …' : ''})</span>` : ''}
@@ -1414,9 +1437,12 @@ async function adminImport(head) {
         try {
           const { lines, errors } = await readBomFile(f);
           if (!lines.length) throw new Error('No BOM lines found under the header row');
+          const wrongParent = [...new Set(lines.map(l => l.parent).filter(p => p && p !== meta.number))];
+          if (wrongParent.length) errors.push(`Parent_Itemno is ${wrongParent.join(', ')} but the file name says ${meta.number} — check the file`);
+          if (!meta.top) { const t = drawings.find(x => x.overview && x.number === meta.number); if (t) { meta.top = true; job.top = true; job.autoTop = true; } }
           const id = `${meta.number}_${meta.rev}`, ex = byId.get(id);
           Object.assign(job, { lines, errors, id, existing: ex || null, newParts: [...new Set(lines.map(l => l.partNo).filter(pn => !partSet.has(pn)))], descChanges: lines.filter(l => l.description && partDesc.has(l.partNo) && partDesc.get(l.partNo) !== l.description),
-            subs: lines.filter(l => l.rev).length, linked: lines.filter(l => l.rev && byId.has(`${l.partNo}_${l.rev}`)).length,
+            subs: lines.filter(l => l.rev || drawings.some(x => x.number === l.partNo)).length, linked: lines.filter(l => l.rev ? byId.has(`${l.partNo}_${l.rev}`) : drawings.some(x => x.number === l.partNo)).length,
             title: drawings.find(x => x.number === meta.number)?.title || parts.find(p => p.partNo === meta.number)?.description || '' });
           job.productName = job.title || meta.number;
           if (ex) { job.current = await api('/api/assemblies/' + id); job.diff = bomDiff(job.current.items, lines).count; }
@@ -1505,4 +1531,190 @@ async function adminTrash(head) {
     if (r) { try { const x = await api(`/api/admin/trash/${r.dataset.tr}/restore`, { body: {} }); CATALOG = await api('/api/catalog'); toast('Restored: ' + x.restored); } catch (er) { toast(er.message); } adminTrash(head); }
     if (d) { if (!confirm('Delete this for good? It cannot be restored afterwards.')) return; try { await api(`/api/admin/trash/${d.dataset.tdel}/delete`, { body: {} }); toast('Deleted for good'); } catch (er) { toast(er.message); } adminTrash(head); }
   };
+}
+
+/* =========================================================
+   FORSIDE (front page) — one card per product with a real photo; click opens its top level
+   ========================================================= */
+const productPhoto = m => m.photo || m.overview?.image || null;
+function productsSorted(all = false) {
+  return CATALOG.filter(m => all || !m.hidden).slice().sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
+}
+async function viewForside() {
+  const list = productsSorted(ME?.role === 'admin');
+  $('#view').innerHTML = `<div class="forside">
+    <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
+      ${ME?.role === 'admin' ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
+    ${list.length ? `<div class="pgrid">${list.map(m => `<a class="pcard${m.hidden ? ' phidden' : ''}" href="#/catalog/${esc(m.overviewId)}" title="Open the top level of ${esc(m.name)}">
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}</div>
+      <div class="pbody"><b>${esc(m.name)}</b>${m.hidden ? ' <span class="badge b-warn">hidden</span>' : ''}
+        ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+        ${m.overview ? `<div class="small muted">${esc(m.overview.number)} · rev ${esc(m.overview.rev)}</div>` : ''}</div></a>`).join('')}</div>`
+      : '<div class="card muted">No products yet.</div>'}</div>`;
+}
+
+/* picture file → JPEG data URL, longest side max px */
+function fileToJpeg(file, max = 1400) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => { const im = new Image(); im.onload = () => {
+      const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.86)); }; im.onerror = () => rej(new Error('Not a picture')); im.src = fr.result; };
+    fr.onerror = () => rej(new Error('Could not read the file')); fr.readAsDataURL(file);
+  });
+}
+
+/* Administration › Forside — edit the product cards */
+async function adminForside(head) {
+  const list = productsSorted(true);
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>
+    <div class="fedit">${list.map(m => `<form class="fcard" data-m="${esc(m.id)}">
+      <div class="fphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}
+        <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}</div>
+        ${!m.photo && m.overview?.image ? '<div class="small muted">Showing the top-level part picture until a photo is added</div>' : ''}</div>
+      <div class="ffields">
+        <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
+        <label>Description (shown under the photo) <textarea name="description" rows="3" maxlength="600">${esc(m.description || '')}</textarea></label>
+        <div class="row"><label>Order <input name="order" type="number" value="${m.order || 0}" style="width:80px"></label>
+          <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label></div>
+        <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : '—'}</b> · <a href="#/admin/top">change ›</a></div>
+        <div class="row"><button class="btn pri">Save</button></div></div></form>`).join('')}</div></div>`;
+  const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminForside(head); };
+  $$('.fcard').forEach(f => {
+    const id = f.dataset.m;
+    f.onsubmit = async e => { e.preventDefault(); const d = new FormData(f);
+      try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden') } }); reload('Saved'); } catch (er) { toast(er.message); } };
+    $('[data-photo]', f).onchange = async e => { const file = e.target.files[0]; if (!file) return;
+      try { await api('/api/admin/machines/' + id, { body: { photo: await fileToJpeg(file) } }); reload('Photo saved'); } catch (er) { toast(er.message); } };
+    const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await api('/api/admin/machines/' + id, { body: { photo: null } }); reload('Photo removed'); };
+  });
+}
+
+/* Administration › Top level — which revision is the top of each product, upload a new top revision */
+async function adminTopLevel(head) {
+  const drawings = await api('/api/admin/drawings'), list = productsSorted(true);
+  const revOf = n => drawings.filter(d => d.number === n).sort((x, y) => String(y.rev).localeCompare(String(x.rev), 'en', { numeric: true }));
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>
+    ${list.map(m => { const top = drawings.find(d => d.id === m.overviewId), revs = top ? revOf(top.number) : [];
+      return `<div class="topcard" data-m="${esc(m.id)}">
+        <div class="tophead"><b>${esc(m.name)}</b><span class="muted small">${top ? `${esc(top.number)} · active rev <b>${esc(top.rev)}</b> · ${top.lines} lines · ${top.sheets.length} drawing page${top.sheets.length === 1 ? '' : 's'}` : 'no top level'}</span><span style="flex:1"></span>
+          <label class="btn sm pri">⬆ Upload top revision (Excel/CSV)<input type="file" accept=".xlsx,.csv" data-topfile hidden></label></div>
+        <table class="toptab"><thead><tr><th></th><th>Rev.</th><th>Title</th><th class="num">Lines</th><th class="num">Pages</th><th></th></tr></thead><tbody>
+          ${revs.map(d => `<tr class="${d.id === m.overviewId ? 'active' : ''}"><td>${d.id === m.overviewId ? '<span class="star" title="Active top level">★</span>' : ''}</td><td><b>${esc(d.rev)}</b></td><td><a href="#/catalog/${esc(d.id)}">${esc(d.title)}</a></td><td class="num">${d.lines}</td><td class="num">${d.sheets.length}</td>
+            <td class="nowrap">${d.id === m.overviewId ? '<span class="muted small">active</span>' : `<button class="btn sm" data-maketop="${esc(d.id)}">★ Make top</button>`}
+              <button class="btn sm" data-editbom="${esc(d.id)}">✏ BOM</button> <button class="btn sm" data-editdwg="${esc(d.id)}">🖼 Drawing</button></td></tr>`).join('')}
+        </tbody></table>
+        <div class="row small"><span class="muted">Make another drawing the top level:</span> ${asmPicker(drawings, '', 'othertop-' + m.id)} <button class="btn sm" data-maketopsel="${esc(m.id)}">★ Make top</button></div>
+      </div>`; }).join('')}</div>`;
+  const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminTopLevel(head); };
+  const makeTop = async (mid, aid) => { if (!aid) return; const d = drawings.find(x => x.id === aid);
+    if (!confirm(`Make ${d.number} rev ${d.rev} the top level of “${CATALOG.find(x => x.id === mid).name}”?`)) return;
+    try { await api(`/api/admin/machines/${mid}/top`, { body: { assemblyId: aid } }); reload(`${d.number} rev ${d.rev} is now the top level`); } catch (er) { toast(er.message); } };
+  $('#view').onclick = e => {
+    const t = e.target.closest('[data-maketop]'); if (t) return makeTop(t.closest('.topcard').dataset.m, t.dataset.maketop);
+    const s = e.target.closest('[data-maketopsel]'); if (s) return makeTop(s.dataset.maketopsel, $('#othertop-' + s.dataset.maketopsel).value);
+    const b = e.target.closest('[data-editbom]'); if (b) { sessionStorage.setItem('bomEdit', b.dataset.editbom); location.hash = '#/admin/bomed'; }
+    const w = e.target.closest('[data-editdwg]'); if (w) { sessionStorage.setItem('editAsm', w.dataset.editdwg); sessionStorage.removeItem('editSheet'); location.hash = '#/admin/drawings'; }
+  };
+  $$('[data-topfile]').forEach(inp => inp.onchange = async e => {
+    const file = e.target.files[0]; if (!file) return; const m = CATALOG.find(x => x.id === inp.closest('.topcard').dataset.m), top = drawings.find(d => d.id === m.overviewId);
+    try {
+      const meta = parseBomName(file.name); if (!meta) throw new Error('File name must be <number>_<rev>, e.g. ' + (top?.number || '1010032931') + '_009.xlsx');
+      if (top && meta.number !== top.number && !confirm(`The file is for ${meta.number}, but the top of “${m.name}” is ${top.number}. Make ${meta.number} rev ${meta.rev} the new top anyway?`)) return;
+      const { lines, errors } = await readBomFile(file); if (errors.length) throw new Error(errors.slice(0, 3).join(' · '));
+      const exists = drawings.find(d => d.number === meta.number && d.rev === meta.rev);
+      if (exists && !confirm(`${meta.number} rev ${meta.rev} already exists (${exists.lines} lines). Overwrite its parts list?`)) return;
+      const isTopNumber = top && meta.number === top.number;
+      const r = await api('/api/admin/import/bom', { body: { file: file.name, number: meta.number, rev: meta.rev, top: true, mode: exists ? 'overwrite' : isTopNumber ? 'newrev' : 'newproduct', lines, productName: m.name } }).catch(async er => {
+        if (isTopNumber || exists) throw er;   // another number: import as a normal drawing, then make it the top
+        return api('/api/admin/import/bom', { body: { file: file.name, number: meta.number, rev: meta.rev, top: false, mode: 'create', lines } });
+      });
+      if (!isTopNumber && !exists) await api(`/api/admin/machines/${m.id}/top`, { body: { assemblyId: r.id } });
+      if (exists && m.overviewId !== exists.id && confirm(`Make ${meta.number} rev ${meta.rev} the active top level?`)) await api(`/api/admin/machines/${m.id}/top`, { body: { assemblyId: exists.id } });
+      reload(`Imported ${meta.number} rev ${meta.rev} — ${r.lines} lines`);
+    } catch (er) { toast(er.message); } finally { e.target.value = ''; }
+  });
+}
+
+/* Administration › BOM editor — edit every line of a parts list, add/delete lines, delete the whole BOM */
+async function adminBomEditor(head) {
+  const [drawings, parts] = await Promise.all([api('/api/admin/drawings'), api('/api/admin/parts')]);
+  if (!drawings.length) { $('#view').innerHTML = `<div class="card">${head}<p class="muted">No drawings / BOMs yet.</p></div>`; return; }
+  let sel = sessionStorage.getItem('bomEdit'); if (!drawings.some(d => d.id === sel)) sel = drawings.find(d => d.overview)?.id || drawings[0].id;
+  const a = await api('/api/assemblies/' + sel), partMap = new Map(parts.map(p => [p.partNo, p]));
+  let rows = a.items.map(i => ({ pos: String(i.pos), qty: i.qty, partNo: i.partNo, rev: i.rev || '', description: i.part?.description || '' }));
+  const original = JSON.stringify(rows), isTop = drawings.find(d => d.id === a.id)?.overview;
+  const render = () => {
+    const dup = new Set(rows.map(r => r.pos).filter((p, k, all) => p && all.indexOf(p) !== k));
+    $('#bomrows').innerHTML = rows.map((r, k) => { const p = partMap.get(r.partNo), changedDesc = p && r.description.trim() && r.description.trim() !== String(p.description || '').trim();
+      return `<tr data-k="${k}">
+        <td><input class="bpos${dup.has(r.pos) ? ' invalid' : ''}" data-f="pos" value="${esc(r.pos)}" size="4" title="${dup.has(r.pos) ? 'This position is used twice' : ''}"></td>
+        <td><input data-f="qty" value="${esc(r.qty)}" size="5" class="num${Number.isFinite(+String(r.qty).replace(',', '.')) && String(r.qty) !== '' ? '' : ' invalid'}"></td>
+        <td><input data-f="partNo" value="${esc(r.partNo)}" size="13" list="bomparts" class="${r.partNo ? '' : 'invalid'}">${r.partNo && !p ? ' <span class="badge b-warn" title="This part number does not exist yet — it is created on save">new</span>' : ''}</td>
+        <td>${revSelect(r.partNo, r.rev, drawings, 'data-f="rev"')}</td>
+        <td><input data-f="description" value="${esc(r.description)}" style="width:100%" class="${changedDesc ? 'changed' : ''}" title="${changedDesc ? 'Changes the description of this part everywhere (was: ' + esc(p.description) + ')' : ''}"></td>
+        <td class="nowrap"><button type="button" class="lnk" data-up="${k}" title="Move up">▲</button><button type="button" class="lnk" data-down="${k}" title="Move down">▼</button><button type="button" class="lnk bad" data-del="${k}" title="Delete this line">✖</button></td></tr>`; }).join('');
+    const dirty = JSON.stringify(rows) !== original || $('#btitle').value !== a.title;
+    $('#bsave').disabled = !dirty; $('#bdiscard').disabled = !dirty; $('#bsave').textContent = dirty ? 'Save BOM •' : 'Save BOM';
+    $('#bcount').textContent = `${rows.length} lines`;
+  };
+  $('#view').innerHTML = `<div class="card">${head}
+    <div class="toolbar">${asmPicker(drawings, sel, 'bsel')}<span class="grow"></span>
+      <a class="btn" href="#/catalog/${esc(a.id)}">Open in catalogue</a><button type="button" class="btn bad" id="bdelete">🗑 Delete this BOM…</button></div>
+    <div class="row" style="margin:8px 0"><label>Title <input id="btitle" value="${esc(a.title)}" style="width:420px" maxlength="120"></label>
+      <span class="muted small">${esc(a.number)} rev <b>${esc(a.rev)}</b>${isTop ? ' · <span class="badge b-info">TOP LEVEL</span>' : ''} · <span id="bcount"></span></span></div>
+    <datalist id="bomparts">${parts.slice(0, 5000).map(p => `<option value="${esc(p.partNo)}">${esc(p.description || '')}</option>`).join('')}</datalist>
+    <div style="max-height:62vh;overflow:auto"><table class="bomed"><thead><tr><th>Pos.</th><th class="num">Qty</th><th>Part no.</th><th>Rev.</th><th style="width:45%">Description (of the part)</th><th></th></tr></thead><tbody id="bomrows"></tbody></table></div>
+    <div class="row" style="margin-top:10px"><button type="button" class="btn" id="badd">＋ Add line</button><span class="grow"></span>
+      <button type="button" class="btn" id="bdiscard">Discard changes</button><button type="button" class="btn pri" id="bsave">Save BOM</button></div>
+    <p class="muted small">Rev. “auto” links the line to the newest revision of that number. A changed description is saved on the part (it changes in every BOM). Unknown part numbers are created. Balloons of deleted positions are removed. Every save is written to the Revision log.</p></div>`;
+  render();
+  $('#bsel').onchange = e => { if (JSON.stringify(rows) !== original && !confirm('Discard the unsaved changes?')) { e.target.value = sel; return; } sessionStorage.setItem('bomEdit', e.target.value); adminBomEditor(head); };
+  $('#btitle').oninput = render;
+  const tb = $('#bomrows');
+  tb.oninput = tb.onchange = e => { const tr = e.target.closest('tr[data-k]'), f = e.target.dataset.f; if (!tr || !f) return;
+    const r = rows[+tr.dataset.k]; r[f] = e.target.value;
+    if (f === 'partNo' && e.type === 'change') { const p = partMap.get(r.partNo.trim()); r.partNo = r.partNo.trim(); if (p && !r.description) r.description = p.description || ''; r.rev = ''; render(); }
+    else if (e.type === 'change') render(); else { const keep = document.activeElement; const pos = keep?.selectionStart; render(); const again = $(`#bomrows tr[data-k="${tr.dataset.k}"] [data-f="${f}"]`); if (again && keep?.tagName === 'INPUT') { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} } } };
+  tb.onclick = e => { const b = e.target.closest('button'); if (!b) return; const k = +(b.dataset.del ?? b.dataset.up ?? b.dataset.down);
+    if (b.dataset.del !== undefined) { if (!confirm(`Delete line ${rows[k].pos} (${rows[k].partNo})?`)) return; rows.splice(k, 1); }
+    else if (b.dataset.up !== undefined && k > 0) [rows[k - 1], rows[k]] = [rows[k], rows[k - 1]];
+    else if (b.dataset.down !== undefined && k < rows.length - 1) [rows[k + 1], rows[k]] = [rows[k], rows[k + 1]];
+    render(); };
+  $('#badd').onclick = () => { const next = Math.max(0, ...rows.map(r => +r.pos || 0)) + 1; rows.push({ pos: String(next), qty: 1, partNo: '', rev: '', description: '' }); render(); $('#bomrows tr:last-child [data-f="partNo"]').focus(); };
+  $('#bdiscard').onclick = () => { if (confirm('Discard all unsaved changes?')) adminBomEditor(head); };
+  $('#bsave').onclick = async () => {
+    const bad = rows.find(r => !r.partNo.trim() || !Number.isFinite(+String(r.qty).replace(',', '.')) || String(r.qty).trim() === '');
+    if (bad) return toast(`Line ${bad.pos}: part number and a numeric quantity are required`);
+    const dup = rows.map(r => r.pos).find((p, k, all) => all.indexOf(p) !== k); if (dup && !confirm(`Position ${dup} is used more than once. Save anyway?`)) return;
+    try { const r = await api(`/api/admin/assemblies/${a.id}/bom`, { body: { title: $('#btitle').value, items: rows.map(r => ({ ...r, qty: String(r.qty).replace(',', '.') })) } });
+      CATALOG = await api('/api/catalog'); toast(`Saved — ${r.lines} lines${r.createdParts.length ? `, ${r.createdParts.length} new parts` : ''}${r.descChanged.length ? `, ${r.descChanged.length} descriptions updated` : ''}`); adminBomEditor(head);
+    } catch (er) { toast(er.message); } };
+  $('#bdelete').onclick = () => modal(`<form><h3>Delete BOM ${esc(a.number)} rev ${esc(a.rev)}?</h3>
+      <p class="small">The whole revision (parts list, drawing pages and balloons) goes to <b>Administration › 🗑 Deleted</b> and can be restored there for 30 days.${isTop ? ' <b>This is a product top level — make another revision the top first.</b>' : ''}</p>
+      <p class="small">To confirm, type <code>${esc(a.id)}</code>:</p><input name="confirm" autocomplete="off" style="width:100%">
+      <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn bad">Delete</button></div></form>`,
+    async f => { await api(`/api/admin/assemblies/${a.id}/delete`, { body: { confirm: f.confirm.trim() } }); sessionStorage.removeItem('bomEdit'); CATALOG = await api('/api/catalog'); toast('Moved to the bin'); adminBomEditor(head); });
+}
+
+/* Administration › Revision log — every change of a revision, newest first */
+async function adminRevLog(head) {
+  const log = await api('/api/admin/revlog');
+  const when = d => new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+  const acts = [...new Set(log.map(e => e.action))];
+  $('#view').innerHTML = `<div class="card">${head}
+    <div class="toolbar"><input id="rlq" placeholder="Filter: number, title, person…" style="width:280px"><select id="rla"><option value="">All actions</option>${acts.map(a => `<option>${esc(a)}</option>`).join('')}</select><span class="grow"></span><span class="muted small" id="rln"></span></div>
+    <div style="max-height:68vh;overflow:auto"><table class="revlog"><thead><tr><th>When</th><th>Action</th><th>Drawing</th><th>Title</th><th>Details</th><th>By</th></tr></thead><tbody id="rlb"></tbody></table></div>
+    <p class="muted small">Every created, imported, edited, deleted and restored revision and every change of a product top level is recorded here.</p></div>`;
+  const cls = { created: 'b-ok', 'made top': 'b-info', deleted: 'b-bad', 'page deleted': 'b-bad', restored: 'b-ok', edited: 'b-warn', overwritten: 'b-warn' };
+  const draw = () => { const q = $('#rlq').value.toLowerCase().trim(), a = $('#rla').value;
+    const rows = log.filter(e => (!a || e.action === a) && (!q || `${e.number} ${e.rev} ${e.title} ${e.detail} ${e.by}`.toLowerCase().includes(q)));
+    $('#rln').textContent = `${rows.length} of ${log.length}`;
+    $('#rlb').innerHTML = rows.length ? rows.map(e => `<tr><td class="nowrap small">${when(e.at)}</td><td><span class="badge ${cls[e.action] || ''}">${esc(e.action)}</span></td><td class="nowrap"><a href="#/catalog/${esc(e.id)}">${esc(e.number)} rev ${esc(e.rev)}</a></td><td>${esc(e.title)}</td><td class="small">${esc(e.detail)}</td><td class="small">${esc(e.by)}</td></tr>`).join('')
+      : '<tr><td colspan="6" class="muted">Nothing recorded yet — changes from now on appear here.</td></tr>'; };
+  $('#rlq').oninput = draw; $('#rla').onchange = draw; draw();
 }

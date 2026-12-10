@@ -20,16 +20,23 @@
     return [...ids].filter(id => db.assemblies.some(a => a.id === id));
   }
 
+  function logRev(db, action, a, detail, by) {   // revision log (newest last, keeps the last 5000)
+    db.revLog ??= [];
+    db.revLog.push({ at: new Date().toISOString(), action, id: a.id, number: a.number, rev: a.rev, title: a.title || '', detail: String(detail || '').slice(0, 200), by: String(by || '').slice(0, 80) });
+    if (db.revLog.length > 5000) db.revLog.splice(0, db.revLog.length - 5000);
+  }
+
   function importBom(db, b, { fmtRev, asmId, linkAssemblies, user = '' }) {
     const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
     if (!/^\d{3,20}$/.test(number) || !rev || !/^[0-9A-Z]{1,6}$/.test(rev)) throw err(400, 'File name must be <number>_<rev> or <number>_top_<rev>, e.g. 1010010380_005');
     const id = asmId(number, rev), existing = db.assemblies.find(a => a.id === id), top = !!b.top, mode = String(b.mode || '');
     const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 5000).map((l, k) => ({
-      pos: String(l.pos ?? k + 1).trim().slice(0, 12) || String(k + 1),
+      pos: (p => /^\d+$/.test(p) ? +p : p)(String(l.pos ?? k + 1).trim().slice(0, 12) || String(k + 1)),   // numeric positions are numbers (balloons match them)
       qty: Number(String(l.qty ?? '').replace(',', '.')),
       partNo: String(l.partNo ?? '').trim().slice(0, 40),
       rev: l.rev === null || l.rev === undefined || /^\s*[-—–]?\s*$/.test(String(l.rev)) ? null : fmtRev(String(l.rev).trim()),
       description: String(l.description ?? '').trim().slice(0, 200),
+      descriptionDA: String(l.descriptionDA ?? '').trim().slice(0, 200),
     })).filter(l => l.partNo);
     if (!lines.length) throw err(400, 'The file has no BOM lines');
     const bad = lines.find(l => !Number.isFinite(l.qty) || l.qty < 0); if (bad) throw err(400, `Item ${bad.pos} (${bad.partNo}): QTY is not a number`);
@@ -56,7 +63,14 @@
     const createdParts = [], descChanged = [];
     for (const l of lines) {
       const pt = db.parts[l.partNo];
-      if (!pt) { db.parts[l.partNo] = { partNo: l.partNo, description: l.description || l.partNo, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: '', leadDays: 15, isNew: true }; createdParts.push(l.partNo); }
+      if (pt && l.descriptionDA) pt.descriptionDA = l.descriptionDA;   // Danish text is kept apart — it never replaces the English one
+      // a part that only has its number as name gets the first real text a file brings (English first, else Danish)
+      if (pt && (!pt.description || pt.description === pt.partNo) && (l.description || l.descriptionDA)) {
+        pt.description = l.description || l.descriptionDA;
+        for (const x of db.assemblies) if (x.number === l.partNo && (!x.title || x.title === x.number)) x.title = pt.description;
+        continue;
+      }
+      if (!pt) { db.parts[l.partNo] = { partNo: l.partNo, description: l.description || l.descriptionDA || l.partNo, ...(l.descriptionDA ? { descriptionDA: l.descriptionDA } : {}), unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: '', leadDays: 15, isNew: true }; createdParts.push(l.partNo); }
       else if (l.description && l.description !== (pt.description || '').trim() && !descChanged.some(x => x.partNo === l.partNo)) { descChanged.push({ partNo: l.partNo, from: pt.description || '', to: l.description }); pt.description = l.description; }
     }
     const items = lines.map(l => ({ pos: l.pos, partNo: l.partNo, rev: l.rev, qty: l.qty }));
@@ -82,6 +96,12 @@
     if (!db.parts[number]) db.parts[number] = { partNo: number, description: a.title, unit: 'pcs', cost: 0, listPrice: 0, stock: 0, minStock: 0, location: '', supplier: 'In-house production', leadDays: 15, isNew: true };
     linkAssemblies(db.assemblies);
     const result = { id, number, rev, mode, top, lines: items.length, linked: a.items.filter(i => i.assemblyId).length, createdParts, descChanged, product: machine?.name || null };
+    const how = b.source === 'editor' ? ['edited', 'parts list changed in the BOM editor']
+      : mode === 'overwrite' ? ['overwritten', 'parts list replaced from ' + (b.file || 'a file')]
+      : mode === 'newproduct' ? ['created', 'new product “' + (machine?.name || '') + '” (top level) from ' + (b.file || 'a file')]
+      : mode === 'newrev' ? ['created', 'new top revision of “' + (machine?.name || '') + '” from ' + (b.file || 'a file')]
+      : ['created', 'from ' + (b.file || 'a file')];
+    logRev(db, how[0], a, `${how[1]} · ${items.length} lines`, user);
     // history of every imported file (newest last, keeps the last 1000)
     db.importLog ??= [];
     db.importLog.push({ at: now, file: String(b.file || '').slice(0, 160), id, number, rev, top, mode, lines: items.length, createdParts: createdParts.length, descChanged: descChanged.length, by: String(user).slice(0, 80) });
@@ -89,6 +109,62 @@
     return result;
   }
 
-  const api = { importBom, machineAssemblyIds };
+  /* ---- linking: a BOM line points to a drawing when number + revision match.
+     A line WITHOUT revision links automatically to the newest revision of that number (marked autoRev). ---- */
+  const padRev = r => { r = String(r ?? '').trim().toUpperCase(); return /^\d+$/.test(r) ? r.padStart(3, '0') : r; };
+  const revKey = r => /^\d+$/.test(r) ? r.padStart(9, '0') : '~' + r;   // numeric revisions sort as numbers
+  function linkAll(assemblies) {
+    const byNum = new Map();
+    for (const a of assemblies) { if (!byNum.has(a.number)) byNum.set(a.number, []); byNum.get(a.number).push(a); }
+    for (const list of byNum.values()) list.sort((x, y) => revKey(String(y.rev)).localeCompare(revKey(String(x.rev))));   // newest first
+    for (const a of assemblies) for (const i of a.items) {
+      if (typeof i.pos === 'string' && /^\d+$/.test(i.pos)) i.pos = +i.pos;
+      delete i.assemblyId; delete i.autoRev;
+      if (String(i.partNo) === String(a.number)) continue;           // never itself / its own other revisions
+      const list = byNum.get(String(i.partNo)); if (!list) continue;
+      if (i.rev) { const t = list.find(x => String(x.rev) === padRev(i.rev)); if (t) i.assemblyId = t.id; }
+      else { i.assemblyId = list[0].id; i.autoRev = true; }
+    }
+  }
+
+  /* ---- Top level: any revision of a drawing can become the product's top ---- */
+  function setTop(db, machineId, assemblyId, by) {
+    const m = db.machines.find(x => x.id === machineId); if (!m) throw err(404, 'Unknown product');
+    const a = db.assemblies.find(x => x.id === assemblyId); if (!a) throw err(404, 'Unknown drawing');
+    const other = db.machines.find(x => x !== m && x.overviewId === a.id); if (other) throw err(409, `${a.number} rev ${a.rev} is already the top of “${other.name}”`);
+    const prev = m.overviewId; m.overviewId = a.id; a.machineId = m.id;
+    m.assemblyIds = (m.assemblyIds || []).filter(id => id !== a.id);
+    linkAll(db.assemblies);
+    logRev(db, 'made top', a, `top level of “${m.name}”${prev && prev !== a.id ? ' (was ' + prev.replace('_', ' rev ') + ')' : ''}`, by);
+    return { ok: true, product: m.name, top: a.id, previous: prev };
+  }
+
+  /* ---- Forside: product card (photo, name, description, order, hidden) ---- */
+  function editMachine(db, id, b) {
+    const m = db.machines.find(x => x.id === id); if (!m) throw err(404, 'Unknown product');
+    if (b.name !== undefined) { const n = String(b.name).trim().slice(0, 80); if (!n) throw err(400, 'Name is required'); m.name = n; m.model = n; }
+    if (b.description !== undefined) m.description = String(b.description).trim().slice(0, 600);
+    if (b.order !== undefined) m.order = Math.round(+b.order || 0);
+    if (b.hidden !== undefined) m.hidden = !!b.hidden;
+    if (b.photo === null || b.photo === '') delete m.photo;
+    else if (b.photo !== undefined) {
+      if (typeof b.photo !== 'string' || b.photo.length > 2200000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.photo)) throw err(400, 'Photo must be a JPEG/PNG/WebP under ~1.5 MB');
+      m.photo = b.photo;
+    }
+    return { ok: true, id: m.id };
+  }
+
+  /* ---- BOM editor: replace the parts list of one drawing (lines edited in the table) ---- */
+  function saveBom(db, id, b, helpers) {
+    const a = db.assemblies.find(x => x.id === id); if (!a) throw err(404, 'Unknown drawing');
+    if (b.title !== undefined) { const t = String(b.title).trim().slice(0, 120); if (t) a.title = t; }
+    const top = db.machines.some(m => m.overviewId === a.id);
+    const r = importBom(db, { number: a.number, rev: a.rev, top, mode: 'overwrite', lines: b.items, file: '(edited in BOM editor)', source: 'editor' }, helpers);
+    const keep = new Set(a.items.map(i => String(i.pos)));
+    for (const s of a.sheets || []) s.hotspots = (s.hotspots || []).filter(h => keep.has(String(h.pos)));   // balloons of removed lines go away
+    return r;
+  }
+
+  const api = { importBom, machineAssemblyIds, linkAll, setTop, editMachine, saveBom, padRev, logRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);
