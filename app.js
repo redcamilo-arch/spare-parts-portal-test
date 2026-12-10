@@ -101,8 +101,8 @@ function buildTree(m, asmId) {
     const n = all.get(id); if (!n || trail.includes(id)) return false;
     return (n.children || []).some(c => find(c, [...trail, id])); };
   find(o.id, []);
-  const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}">
-      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr">${esc(n.rev)}</span></a>`;
+  const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}${n.key ? ' · key ' + n.key : ''}">
+      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr${ME?.role === 'admin' ? ' revedit' : ''}" data-asm="${esc(n.id)}" data-rev="${esc(n.rev)}"${ME?.role === 'admin' ? ' title="Double-click to change the revision"' : ''}>${esc(n.rev)}</span></a>`;
   const node = (id, depth, trail) => {
     const n = all.get(id); if (!n || trail.includes(id)) return '';
     const kids = (n.children || []).filter(c => all.has(c) && !trail.includes(c)), key = [...trail, id].join('/');
@@ -131,6 +131,28 @@ function initTree(host) {
     const h = a.getAttribute('href'); if (location.hash !== h) location.hash = h; else route();
   }));
   host.querySelector('a.tn.active')?.scrollIntoView({ block: 'nearest' });
+  // admin: double-click the revision → change it (the key and all links follow)
+  host.addEventListener('click', e => { if (e.target.closest('.revedit, .revinput')) { e.preventDefault(); e.stopPropagation(); } }, true);
+  host.addEventListener('dblclick', e => {
+    const t = e.target.closest('.revedit'); if (!t || t.querySelector('input')) return;
+    e.preventDefault(); e.stopPropagation();
+    const old = t.dataset.rev, id = t.dataset.asm;
+    t.innerHTML = `<input class="revinput" value="${esc(old)}" maxlength="6" spellcheck="false">`;
+    const inp = t.querySelector('input'); inp.focus(); inp.select();
+    let done = false;
+    const finish = async ok => {
+      if (done) return; done = true;
+      const v = inp.value.trim();
+      if (!ok || !v || v === old) { t.textContent = old; return; }
+      try {
+        const r = await api(`/api/admin/assemblies/${encodeURIComponent(id)}/rev`, { body: { rev: v } });
+        CATALOG = await api('/api/catalog'); toast(`Rev ${old} → ${r.rev}${r.lines ? ` · ${r.lines} BOM line(s) updated` : ''}`);
+        const h = location.hash; location.hash = h.includes(id) ? h.replace(id, r.id) : h; if (location.hash === h) route();
+      } catch (er) { toast(er.message); t.textContent = old; }
+    };
+    inp.addEventListener('keydown', k => { k.stopPropagation(); if (k.key === 'Enter') { k.preventDefault(); finish(true); } if (k.key === 'Escape') finish(false); });
+    inp.addEventListener('blur', () => finish(true));
+  }, true);
 }
 
 /* =========================================================
@@ -153,7 +175,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <aside class="tree"><h4>Structure</h4>${tree}</aside>
     <div class="gutter" data-g="tree" title="Drag to resize · double-click to reset"></div>
     <section class="right">
-      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>
+      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>${a.key ? `<span class="keytag" title="Permanent key of this data file — it never changes, also not when the revision is renamed">⌗ ${esc(a.key)}</span>` : ''}
         ${(a.otherRevs || []).map(o => `<a class="revtag other" href="#/catalog/${o.id}" title="${o.linked ? 'Linked in a parts list' : 'Not linked to any parts list'}">rev ${esc(o.rev)}${o.linked ? '' : ' ⛓︎̸'}</a>`).join('')}
         ${sheets.length > 1 ? `<span class="sheets">${sheets.map((s, i) => `<a href="#/catalog/${a.id}?sheet=${i}" class="${i === sheetIdx ? 'active' : ''}">Sheet ${i + 1}</a>`).join('')}</span>` : ''}
         <span style="flex:1"></span>${(a.pages || []).length ? `<span class="muted small">Parts book p. ${a.pages.join(', ')}</span>` : ''}<button class="btn sm noprint" data-act="print">🖨 Print</button></div>
@@ -1722,14 +1744,14 @@ async function adminRevLog(head) {
   const when = d => new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
   const acts = [...new Set(log.map(e => e.action))];
   $('#view').innerHTML = `<div class="card">${head}
-    <div class="toolbar"><input id="rlq" placeholder="Filter: number, title, person…" style="width:280px"><select id="rla"><option value="">All actions</option>${acts.map(a => `<option>${esc(a)}</option>`).join('')}</select><span class="grow"></span><span class="muted small" id="rln"></span></div>
-    <div style="max-height:68vh;overflow:auto"><table class="revlog"><thead><tr><th>When</th><th>Action</th><th>Drawing</th><th>Title</th><th>Details</th><th>By</th></tr></thead><tbody id="rlb"></tbody></table></div>
+    <div class="toolbar"><input id="rlq" placeholder="Filter: number, key, title, person…" style="width:280px"><select id="rla"><option value="">All actions</option>${acts.map(a => `<option>${esc(a)}</option>`).join('')}</select><span class="grow"></span><span class="muted small" id="rln"></span></div>
+    <div style="max-height:68vh;overflow:auto"><table class="revlog"><thead><tr><th>When</th><th>Action</th><th>Drawing</th><th>Key</th><th>Title</th><th>Details</th><th>By</th></tr></thead><tbody id="rlb"></tbody></table></div>
     <p class="muted small">Every created, imported, edited, deleted and restored revision and every change of a product top level is recorded here.</p></div>`;
-  const cls = { created: 'b-ok', 'made top': 'b-info', deleted: 'b-bad', 'page deleted': 'b-bad', restored: 'b-ok', edited: 'b-warn', overwritten: 'b-warn' };
+  const cls = { created: 'b-ok', 'made top': 'b-info', 'rev changed': 'b-warn', deleted: 'b-bad', 'page deleted': 'b-bad', restored: 'b-ok', edited: 'b-warn', overwritten: 'b-warn' };
   const draw = () => { const q = $('#rlq').value.toLowerCase().trim(), a = $('#rla').value;
-    const rows = log.filter(e => (!a || e.action === a) && (!q || `${e.number} ${e.rev} ${e.title} ${e.detail} ${e.by}`.toLowerCase().includes(q)));
+    const rows = log.filter(e => (!a || e.action === a) && (!q || `${e.number} ${e.rev} ${e.key || ''} ${e.title} ${e.detail} ${e.by}`.toLowerCase().includes(q)));
     $('#rln').textContent = `${rows.length} of ${log.length}`;
-    $('#rlb').innerHTML = rows.length ? rows.map(e => `<tr><td class="nowrap small">${when(e.at)}</td><td><span class="badge ${cls[e.action] || ''}">${esc(e.action)}</span></td><td class="nowrap"><a href="#/catalog/${esc(e.id)}">${esc(e.number)} rev ${esc(e.rev)}</a></td><td>${esc(e.title)}</td><td class="small">${esc(e.detail)}</td><td class="small">${esc(e.by)}</td></tr>`).join('')
+    $('#rlb').innerHTML = rows.length ? rows.map(e => `<tr><td class="nowrap small">${when(e.at)}</td><td><span class="badge ${cls[e.action] || ''}">${esc(e.action)}</span></td><td class="nowrap"><a href="#/catalog/${esc(e.id)}">${esc(e.number)} rev ${esc(e.rev)}</a></td><td class="mono small">${esc(e.key || '')}</td><td>${esc(e.title)}</td><td class="small">${esc(e.detail)}</td><td class="small">${esc(e.by)}</td></tr>`).join('')
       : '<tr><td colspan="6" class="muted">Nothing recorded yet — changes from now on appear here.</td></tr>'; };
   $('#rlq').oninput = draw; $('#rla').onchange = draw; draw();
 }

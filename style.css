@@ -331,3 +331,10 @@ tr:hover .cpbtn{opacity:1}
 .cpbtn:hover{color:#334155;background:#eef2f6}
 .cpbtn.done{color:#0f766e}
 td.pncell{white-space:nowrap}
+
+/* revision edit + permanent key */
+.tn .revedit{cursor:text;border-radius:3px}
+.tn .revedit:hover{background:#e0f2f1;outline:1px dashed #14b8a6}
+.revinput{width:44px;font:inherit;font-size:12px;padding:0 3px;border:1px solid #14b8a6;border-radius:3px;text-align:center}
+.keytag{font:12px ui-monospace,Consolas,monospace;color:#64748b;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:4px;padding:1px 6px;margin-left:6px}
+td.mono{font-family:ui-monospace,Consolas,monospace}

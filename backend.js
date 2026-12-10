@@ -45,7 +45,12 @@ window.STATIC_SITE = true;
     if (saved && db.builtAt !== fresh.builtAt) db.builtAt = fresh.builtAt;   // (no extra copy: browser storage is small)
     for (const k of Object.keys(localStorage)) if (k.startsWith(DB_KEY + '-before-')) localStorage.removeItem(k);
     for (const k of ['machines', 'assemblies', 'parts', 'customers', 'users', 'orders']) if (!db[k]) db[k] = structuredClone(fresh[k]);
+    // permanent keys: same drawing as in the base data → same key; others get a new one, stored at once
+    const baseKey = new Map(fresh.assemblies.filter(a => a.key).map(a => [a.id, a.key])), used = new Set(db.assemblies.map(a => a.key).filter(Boolean));
+    const missing = db.assemblies.filter(a => !a.key);
+    for (const a of missing) { const k = baseKey.get(a.id); if (k && !used.has(k)) { a.key = k; used.add(k); } }
     window.BomImport.linkAll(db.assemblies);
+    if (missing.length && saved) save();
   }
   const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { console.warn('Could not save demo data', e); } };
 
@@ -153,7 +158,7 @@ window.STATIC_SITE = true;
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
     if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
-    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
+    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
       const a = findAssembly(m[1]); if (!a) throw err(404, 'Not found');
@@ -242,6 +247,7 @@ window.STATIC_SITE = true;
     if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
     if ((m = p.match(/^\/api\/admin\/machines\/(\w+)$/))) { need(u, 'admin'); try { const r = window.BomImport.editMachine(db, m[1], b); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/top$/))) { need(u, 'admin'); try { const r = window.BomImport.setTop(db, m[1], b.assemblyId, u.name || u.email); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/rev$/))) { need(u, 'admin'); try { const r = window.BomImport.changeRev(db, m[1], b.rev, { linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/bom$/))) { need(u, 'admin'); try { const r = window.BomImport.saveBom(db, m[1], b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if (p === '/api/admin/revlog') { need(u, ...STAFF); return (db.revLog || []).slice().reverse(); }
     if (p === '/api/admin/trash') { need(u, 'admin'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }

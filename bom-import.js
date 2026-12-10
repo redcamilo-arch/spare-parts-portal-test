@@ -22,7 +22,7 @@
 
   function logRev(db, action, a, detail, by) {   // revision log (newest last, keeps the last 5000)
     db.revLog ??= [];
-    db.revLog.push({ at: new Date().toISOString(), action, id: a.id, number: a.number, rev: a.rev, title: a.title || '', detail: String(detail || '').slice(0, 200), by: String(by || '').slice(0, 80) });
+    db.revLog.push({ at: new Date().toISOString(), action, id: a.id, key: a.key || '', number: a.number, rev: a.rev, title: a.title || '', detail: String(detail || '').slice(0, 200), by: String(by || '').slice(0, 80) });
     if (db.revLog.length > 5000) db.revLog.splice(0, db.revLog.length - 5000);
   }
 
@@ -113,7 +113,44 @@
      A line WITHOUT revision links automatically to the newest revision of that number (marked autoRev). ---- */
   const padRev = r => { r = String(r ?? '').trim().toUpperCase(); return /^\d+$/.test(r) ? r.padStart(3, '0') : r; };
   const revKey = r => /^\d+$/.test(r) ? r.padStart(9, '0') : '~' + r;   // numeric revisions sort as numbers
+  /* every data file (drawing + BOM revision) gets a permanent hex key, e.g. "4F2A9C01" — it never changes,
+     also not when the revision is renamed (like the document IDs of drawing archives) */
+  function newKey(used) {
+    let k;
+    do {
+      const b = new Uint8Array(4);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(b); else require('crypto').randomFillSync(b);
+      k = Array.from(b, x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+    } while (used.has(k));
+    used.add(k); return k;
+  }
+  function ensureKeys(assemblies) {
+    const used = new Set(assemblies.map(a => a.key).filter(Boolean));
+    const seen = new Set();
+    for (const a of assemblies) { if (!a.key || seen.has(a.key)) a.key = newKey(used); seen.add(a.key); }
+  }
+  /* rename the revision of a data file: id number_rev changes, the key stays; links, top level and logs follow */
+  function changeRev(db, id, newRev, { linkAssemblies, user = '' } = {}) {
+    const a = db.assemblies.find(x => x.id === id); if (!a) throw Object.assign(new Error('Drawing not found'), { status: 404 });
+    const raw = String(newRev ?? '').trim();
+    if (!/^[A-Za-z0-9]{1,6}$/.test(raw)) throw Object.assign(new Error('Revision: 1–6 letters or digits'), { status: 400 });
+    const rev = padRev(raw), oldRev = String(a.rev), oldId = a.id, newId = a.number + '_' + rev;
+    if (rev === oldRev) return { id: oldId, rev, key: a.key, unchanged: true };
+    if (db.assemblies.some(x => x !== a && x.id === newId)) throw Object.assign(new Error(a.number + ' rev ' + rev + ' already exists'), { status: 409 });
+    a.rev = rev; a.id = newId;
+    let lines = 0;
+    for (const x of db.assemblies) for (const i of x.items) if (String(i.partNo) === String(a.number) && i.rev && padRev(i.rev) === oldRev) { i.rev = rev; lines++; }
+    for (const m of db.machines || []) {
+      if (m.overviewId === oldId) m.overviewId = newId;
+      if (Array.isArray(m.assemblyIds)) m.assemblyIds = m.assemblyIds.map(v => v === oldId ? newId : v);
+    }
+    (linkAssemblies || linkAll)(db.assemblies);
+    logRev(db, 'rev changed', a, 'rev ' + oldRev + ' → ' + rev + (lines ? ' · ' + lines + ' BOM line(s) updated' : ''), user);
+    return { id: newId, rev, key: a.key, lines };
+  }
+
   function linkAll(assemblies) {
+    ensureKeys(assemblies);
     const byNum = new Map();
     for (const a of assemblies) { if (!byNum.has(a.number)) byNum.set(a.number, []); byNum.get(a.number).push(a); }
     for (const list of byNum.values()) list.sort((x, y) => revKey(String(y.rev)).localeCompare(revKey(String(x.rev))));   // newest first
@@ -165,6 +202,6 @@
     return r;
   }
 
-  const api = { importBom, machineAssemblyIds, linkAll, setTop, editMachine, saveBom, padRev, logRev };
+  const api = { importBom, machineAssemblyIds, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);
