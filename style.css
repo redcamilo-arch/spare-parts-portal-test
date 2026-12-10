@@ -324,3 +324,10 @@ table.bomed td{padding:3px 6px}
 .sc-row{display:flex;align-items:center;gap:10px;padding:6px 4px;border-radius:8px;cursor:pointer;font-size:13px}
 .sc-row:hover,.sc-row.on{background:#f1f5f9}
 .sc-row img{width:44px;height:44px;object-fit:contain;background:#fff;border:1px solid #e2e8f0;border-radius:6px}
+
+/* copy part number */
+.cpbtn{border:0;background:none;color:#b6c0cc;cursor:pointer;padding:2px 3px;margin-left:6px;line-height:0;border-radius:4px;vertical-align:middle;opacity:.7}
+tr:hover .cpbtn{opacity:1}
+.cpbtn:hover{color:#334155;background:#eef2f6}
+.cpbtn.done{color:#0f766e}
+td.pncell{white-space:nowrap}

@@ -163,7 +163,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <div class="gutter" data-g="bom" title="Drag to resize · double-click to reset"></div>
     <section class="bompanel"><div class="bomhead">Parts list <span class="muted small">(${a.items.length} lines)</span></div>
       <div class="bom"><table class="rcols">${bomHead(staff)}
-        <tbody>${m && a.id === m.overviewId && a.self ? selfRow(a, staff) : ''}${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a></td><td class="rev">${i.rev ? esc(i.rev) : i.subAssembly ? `<span class="autorev" title="No revision in the parts list — linked automatically to the newest revision">${esc(i.subAssembly.rev)}<sup>auto</sup></span>` : '<span class="muted">—</span>'}</td>
+        <tbody>${m && a.id === m.overviewId && a.self ? selfRow(a, staff) : ''}${a.items.map(i => `<tr data-pos="${i.pos}" class="${i.subAssembly ? 'asmrow' : ''}"><td><b>${i.pos}</b></td><td>${i.subAssembly ? `<a class="badge b-asm" href="#/catalog/${i.subAssembly.id}" title="Open assembly drawing and parts list">📂 Assembly ›</a>` : '<span class="badge b-part">⚙ Part</span>'}</td><td>${thumb(i)}</td><td class="pncell"><a href="#" data-act="part" data-pn="${i.partNo}">${i.partNo}</a>${cpBtn(i.partNo)}</td><td class="rev">${i.rev ? esc(i.rev) : i.subAssembly ? `<span class="autorev" title="No revision in the parts list — linked automatically to the newest revision">${esc(i.subAssembly.rev)}<sup>auto</sup></span>` : '<span class="muted">—</span>'}</td>
           <td>${i.subAssembly ? `<a href="#/catalog/${i.subAssembly.id}">📂 ${esc(i.part.description)} ›</a>` : esc(i.part.description)}</td><td class="num">${i.qty}</td>
           ${staff ? `<td class="num">${money(i.part.cost)}</td><td class="num">${money(i.part.listPrice)}</td><td class="num">${i.part.stock}</td><td>${esc(i.part.location)}</td>` : `<td class="num">${money(i.part.yourPrice)}</td>`}
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
@@ -183,7 +183,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
 /* line 0 of the top-level parts list: the machine itself */
 function selfRow(a, staff) {
   const p = a.self, cols = bomCols(staff).length;
-  return `<tr class="selfrow"><td><b>0</b></td><td><span class="badge b-asm">Product</span></td><td>${thumb({ part: p, partNo: a.number })}</td><td><a href="#" data-act="part" data-pn="${esc(a.number)}">${esc(a.number)}</a></td><td class="rev">${esc(a.rev)}</td><td><b>${esc(p.description)}</b></td><td class="num">1</td><td colspan="${cols - 7}"></td></tr>`;
+  return `<tr class="selfrow"><td><b>0</b></td><td><span class="badge b-asm">Product</span></td><td>${thumb({ part: p, partNo: a.number })}</td><td class="pncell"><a href="#" data-act="part" data-pn="${esc(a.number)}">${esc(a.number)}</a>${cpBtn(a.number)}</td><td class="rev">${esc(a.rev)}</td><td><b>${esc(p.description)}</b></td><td class="num">1</td><td colspan="${cols - 7}"></td></tr>`;
 }
 function selectPos(pos, scroll) {
   SEL_POS = pos; highlight(pos);
@@ -245,7 +245,7 @@ window.addEventListener('hashchange', () => { const t = $('#hstip'); if (t) t.hi
 /* parts-list columns: [key, label, default width, numeric] — widths resizable and remembered */
 const COLS_KEY = 'sp-cols-v1';
 function bomCols(staff) {
-  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 112], ['rev', 'Rev.', 58], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
+  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 138], ['rev', 'Rev.', 58], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
     ...(staff ? [['cost', 'Cost', 105, 1], ['list', 'List price', 110, 1], ['stock', 'Stock', 64, 1], ['loc', 'Location', 86]] : [['price', 'Your price', 110, 1]]),
     ['avail', 'Availability', 130], ['add', '', 86]];
 }
@@ -408,7 +408,7 @@ function revCell(r) {
 }
 function searchRows(p) {
   const revs = p.revisions || [], n = Math.max(1, revs.length), rs = n > 1 ? ` rowspan="${n}"` : '';
-  const fixed = `<td${rs}><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a></td>`;
+  const fixed = `<td${rs}><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a>${cpBtn(p.partNo)}</td>`;
   const tail = `<td class="num"${rs}>${money(isStaff() ? p.listPrice : p.yourPrice)}</td>${isStaff() ? `<td class="num"${rs}>${p.stock}</td>` : ''}<td${rs}>${avail(p)}</td>
       <td${rs}>${can('customer', 'sales', 'admin') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td>`;
   if (!revs.length) return `<tr>${fixed}<td><span class="muted">—</span></td><td>${esc(p.description)}</td><td class="small">${usedLinks(p.whereUsed)}</td>${tail}</tr>`;
@@ -945,6 +945,18 @@ document.addEventListener('dblclick', e => {
   const b = e.target.closest('[data-act=picup]'); if (!b) return;
   e.preventDefault(); const pn = b.dataset.pn, reopen = b.dataset.reopen; pickPicture(pn, () => { route(); if (reopen) showPart(pn); });
 });
+// copy button: a single click only hints, a double-click copies the part number
+const CP_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg>';
+function cpBtn(pn) { return `<button type="button" class="cpbtn" data-cp="${esc(pn)}" title="Double-click to copy ${esc(pn)}">${CP_SVG}</button>`; }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.append(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok; }
+}
+document.addEventListener('click', e => { const b = e.target.closest('.cpbtn'); if (b) { e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener('dblclick', async e => {
+  const b = e.target.closest('.cpbtn'); if (!b) return; e.preventDefault(); e.stopPropagation(); getSelection()?.removeAllRanges();
+  if (await copyText(b.dataset.cp)) { b.classList.add('done'); toast('Copied ' + b.dataset.cp); setTimeout(() => b.classList.remove('done'), 1200); } else toast('Could not copy');
+}, true);
 // Global click delegation (the Content-Security-Policy forbids inline onclick)
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
