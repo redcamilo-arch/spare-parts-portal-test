@@ -152,6 +152,7 @@ window.STATIC_SITE = true;
     if (p === '/api/logout') { sessionStorage.removeItem(USER_KEY); return { ok: true }; }
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
+    if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
     if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
