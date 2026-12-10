@@ -42,7 +42,8 @@ window.STATIC_SITE = true;
     const saved = localStorage.getItem(DB_KEY);
     db = saved ? JSON.parse(saved) : structuredClone(fresh);
     // a new version keeps the data entered in this browser (only "Reset demo data" goes back to the original)
-    if (saved && db.builtAt !== fresh.builtAt) { try { localStorage.setItem(DB_KEY + '-before-' + String(db.builtAt || 'old').slice(0, 19), saved); } catch {} db.builtAt = fresh.builtAt; }
+    if (saved && db.builtAt !== fresh.builtAt) db.builtAt = fresh.builtAt;   // (no extra copy: browser storage is small)
+    for (const k of Object.keys(localStorage)) if (k.startsWith(DB_KEY + '-before-')) localStorage.removeItem(k);
     for (const k of ['machines', 'assemblies', 'parts', 'customers', 'users', 'orders']) if (!db[k]) db[k] = structuredClone(fresh[k]);
     window.BomImport.linkAll(db.assemblies);
   }
