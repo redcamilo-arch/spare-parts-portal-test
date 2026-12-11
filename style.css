@@ -338,3 +338,10 @@ td.pncell{white-space:nowrap}
 .revinput{width:44px;font:inherit;font-size:12px;padding:0 3px;border:1px solid #14b8a6;border-radius:3px;text-align:center}
 .keytag{font:12px ui-monospace,Consolas,monospace;color:#64748b;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:4px;padding:1px 6px;margin-left:6px}
 td.mono{font-family:ui-monospace,Consolas,monospace}
+
+/* part-number filter box in the parts list header */
+.pnfilter{width:22px;height:16px;margin-left:4px;padding:0 3px;border:1px solid #cbd5e1;border-radius:3px;background:#fff;font:11px ui-monospace,Consolas,monospace;color:#0f172a;vertical-align:middle;transition:width .15s;cursor:text}
+.pnfilter::-webkit-search-cancel-button{cursor:pointer}
+.bom table th[data-sort="pn"]{white-space:nowrap;text-overflow:clip}
+.pnfilter:focus,.pnfilter.on{width:64px;outline:none;border-color:#14b8a6;box-shadow:0 0 0 2px rgba(20,184,166,.15)}
+.pnfilter.on{background:#f0fdfa}

@@ -191,7 +191,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
           <td>${avail(i.part)}</td><td class="num">${buy ? `<button class="btn sm pri" data-act="add" data-pn="${i.partNo}">🛒 Add</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
     </section>
     <div class="gutter outer" data-g="right" title="Drag to resize · double-click to reset"></div></div>`;
-  initGutters($('#viewer')); initTree($('.tree')); initColResize($('.bom table')); initBomSort($('.bom table')); initBalloonTips($('#draw'), a.items);
+  initGutters($('#viewer')); initTree($('.tree')); initColResize($('.bom table')); initBomSort($('.bom table')); initBomFilter($('.bom table')); initBalloonTips($('#draw'), a.items);
   const asmPos = new Set(a.items.filter(i => i.subAssembly).map(i => i.pos));
   if (sheets[sheetIdx]) drawSheet($('#draw'), sheets[sheetIdx], { asmPos, onPick: p => { const it = a.items.find(i => i.pos === p && i.subAssembly); selectPos(p, true); if (it) setTimeout(() => location.hash = '#/catalog/' + it.subAssembly.id, 350); } });
   else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing for this assembly yet.</p>';
@@ -275,7 +275,7 @@ function bomHead(staff) {
   let W = {}; try { W = JSON.parse(localStorage.getItem(COLS_KEY) || '{}'); } catch {}
   const cols = bomCols(staff);
   return `<colgroup>${cols.map(([k, , w]) => `<col data-col="${k}" style="width:${W[k] || w}px">`).join('')}</colgroup>
-    <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}${l ? ' sorth' : ''}" data-sort="${k}"${l ? ' title="Double-click to sort A→Z / Z→A"' : ''}>${l}<span class="sortmark"></span><span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
+    <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}${l ? ' sorth' : ''}" data-sort="${k}"${l ? ' title="Double-click to sort A→Z / Z→A"' : ''}>${l}${k === 'pn' ? '<input class="pnfilter" type="text" spellcheck="false" autocomplete="off" title="Filter part numbers" aria-label="Filter part numbers">' : ''}<span class="sortmark"></span><span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
 }
 /* parts-list sorting: double-click a column name → A→Z, again → Z→A. The last column used decides the order
    (remembered for every parts list). Line 0 (the product itself) always stays on top. */
@@ -306,12 +306,29 @@ function initBomSort(t) {
   let st = null; try { st = JSON.parse(localStorage.getItem(SORT_KEY)); } catch {}
   if (st?.k && !(st.k === 'pos' && st.dir === 1)) apply(st.k, st.dir);
   ths.forEach(th => th.addEventListener('dblclick', e => {
-    if (e.target.closest('.colrs') || !th.classList.contains('sorth')) return;
+    if (e.target.closest('.colrs, .pnfilter') || !th.classList.contains('sorth')) return;
     window.getSelection()?.removeAllRanges();
     const k = th.dataset.sort, dir = st?.k === k ? -st.dir : 1;
     st = { k, dir }; try { localStorage.setItem(SORT_KEY, JSON.stringify(st)); } catch {}
     apply(k, dir);
   }));
+}
+/* part-number filter: type in the small box next to PART NO. → only matching lines are shown */
+function initBomFilter(t) {
+  const inp = t?.querySelector('.pnfilter'); if (!inp) return;
+  const i = [...t.querySelectorAll('thead th')].findIndex(th => th.dataset.sort === 'pn');
+  const run = () => {
+    const q = inp.value.replace(/\s+/g, '').toLowerCase(); let n = 0;
+    for (const tr of t.tBodies[0].rows) {
+      const pn = (tr.cells[i]?.innerText || '').replace(/\s+/g, '').toLowerCase();
+      const show = !q || pn.includes(q); tr.hidden = !show; if (show) n++;
+    }
+    inp.classList.toggle('on', !!q);
+    inp.title = q ? `${n} line(s) match "${inp.value.trim()}" — Esc clears` : 'Filter part numbers';
+  };
+  for (const ev of ['click', 'dblclick', 'pointerdown', 'mousedown']) inp.addEventListener(ev, e => e.stopPropagation());
+  inp.addEventListener('input', run);
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { inp.value = ''; run(); inp.blur(); } });
 }
 function initColResize(t) {
   if (!t) return;
