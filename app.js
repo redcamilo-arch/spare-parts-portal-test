@@ -1030,7 +1030,7 @@ const PDF_W = 595.28, PDF_H = 841.89, PDF_RED = '0.89 0.153 0.169';
 const BOM_ROWS = 44, TOC_ROWS = 40;
 // interior pages: 'landscape' = one page per drawing with structure | drawing | parts list; 'portrait' = drawing page + parts list page
 let PDF_STYLE = 'landscape';
-const LS_ROWS = 34, TOC_ROWS_L = 24;
+const LS_ROWS = 23, TOC_ROWS_L = 24;
 const pdfNum = v => String(Math.round(v * 100) / 100);
 function pdfStr(s) {   // WinAnsi literal string (Danish æøå work; unknown characters become ?)
   const map = { '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '€': 0x80, '…': 0x85 };
@@ -1056,6 +1056,11 @@ class PdfPage {
     s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
     const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
     this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
+  }
+  poly(pts, fill) { this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
+  circle(cx, cy, r, fill) {
+    const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
+    this.ops.push(`${fill} rg ${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c f`);
   }
   rect(x, y, w, h, fill) { this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
   line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
@@ -1094,11 +1099,11 @@ function pdfBuild(pages, images, title) {
   push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
-async function pdfLoadImage(url) {   // any picture → JPEG bytes (white background), max 3000 px
+async function pdfLoadImage(url, max = 3000) {   // any picture → JPEG bytes (white background), max 3000 px
   // via <img> (allowed by the page security policy for self, data: and blob: images — fetch() of blob: is not)
   const bmp = new Image();
   await new Promise((ok, ko) => { bmp.onload = ok; bmp.onerror = () => ko(new Error('Picture could not be read: ' + String(url).slice(0, 80))); bmp.src = url; });   // (onload: decode() can hang in some browsers)
-  const s = Math.min(1, 3000 / Math.max(bmp.width, bmp.height));
+  const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
   const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
@@ -1194,67 +1199,81 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
     const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
     pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top);
   };
-  // ---- landscape interior page: structure (left) | drawing (middle) | parts list (right) ----
+  // ---- landscape interior page (style sheet): structure tree + drawing (left) · red band, number, parts list (right) ----
+  const BLUE = '0.15 0.39 0.85', BLUEBG = '0.9 0.94 0.99', GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
+  const productName = m.name || product;
+  const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
+  const bandR = (pg, BX) => {   // red band over the right column, to the page edge
+    const H = pg.h;
+    pg.rect(BX - 14, H - 64, pg.w - BX + 14, 48, PDF_RED);
+    pg.text(BX + 2, H - 46, productName, { size: 16, bold: true, color: '1 1 1' });
+    pg.text(BX + 2 + pdfTextW(productName, 16, true) + 10, H - 46, 'SPARE PARTS LIST', { size: 10, color: '1 1 1' });
+  };
+  const footR = (pg, no) => pg.text(pg.w - 28, 14, `Edition ${edition}   ·   Page ${no}`, { size: 7, color: GREY, align: 'right' });
+  const subsOf = x => [...new Set((x?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
   const spread = async r => {
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     const sheets = mine.filter(x => x.kind === 'dwg').map(x => x.sheet), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
-    const LM = 24, BW = 280;
+    // structure: path from the top (open) → this drawing (highlighted) → its sub-assemblies (and theirs, when there is room)
+    const path = []; for (let id = r.id, g = 0; id && g < 25 && !path.includes(id); id = parentOf.get(id), g++) path.unshift(id);
+    const entries = path.map((id, d) => ({ id, d, cur: id === r.id, open: id !== r.id || subsOf(a).length > 0 }));
+    const kids = subsOf(a), grandN = kids.reduce((t, k) => t + subsOf(asm.get(k)).length, 0), showGrand = kids.length + grandN <= 12;
+    for (const k of kids) {
+      const gk = subsOf(asm.get(k));
+      entries.push({ id: k, d: path.length, open: showGrand && gk.length > 0, closed: !showGrand && gk.length > 0 });
+      if (showGrand) for (const g of gk) entries.push({ id: g, d: path.length + 1, closed: subsOf(asm.get(g)).length > 0 });
+    }
+    const MAXE = 14, shown = entries.slice(0, MAXE);
     for (let p = 0; p < r.pages; p++) {
       const pg = new PdfPage(PDF_H, PDF_W), W = pg.w, H = pg.h, no = r.page + p;
-      const SX = LM, SW = 150, BX = W - LM - BW, DX = SX + SW + 16, DW = BX - 16 - DX, TOP = H - 100, BOT = 46;
-      band(pg, `Edition ${edition}`, LM);
-      // title row
-      pg.text(LM, H - 70, (a?.title || r.title) + (p ? '  (continued)' : ''), { size: 14, bold: true, maxW: W - 2 * LM - 120 });
-      const meta = [`Part no. ${r.number}`, `Rev. ${r.rev}`, ...(a?.key ? [`Key ${a.key}`] : []), ...(sheets.length > 1 ? [`Sheet ${Math.min(p, sheets.length - 1) + 1} of ${sheets.length}`] : [])];
-      pg.text(LM, H - 85, meta.join('      '), { size: 8.5, color: '0.3 0.3 0.3' });
-      if (r.pages > 1) pg.text(W - LM, H - 70, `${p + 1} / ${r.pages}`, { size: 8.5, color: '0.45 0.45 0.45', align: 'right' });
-      // column separators
-      pg.line(DX - 8, BOT, DX - 8, TOP + 12, '0.88 0.88 0.9', 0.5);
-      pg.line(BX - 8, BOT, BX - 8, TOP + 12, '0.88 0.88 0.9', 0.5);
+      const LM = 24, BX = Math.round(W * 0.566), BR = W - 28, BW = BR - BX;
 
-      // LEFT — product structure down to this drawing, then its sub-assemblies
-      pg.text(SX, TOP + 1, 'PRODUCT STRUCTURE', { size: 7, bold: true, color: '0.35 0.35 0.4' });
-      pg.line(SX, TOP - 4, SX + SW, TOP - 4, '0.6 0.6 0.6', 0.6);
-      const path = []; for (let id = r.id, g = 0; id && g < 25 && !path.includes(id); id = parentOf.get(id), g++) path.unshift(id);
-      const kids = [...new Set((a?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
-      const entries = [...path.map((id, d) => ({ id, d, cur: id === r.id })), ...kids.map(id => ({ id, d: path.length }))];
-      const EH = 19, maxE = Math.floor((TOP - 8 - BOT) / EH);
-      entries.slice(0, maxE).forEach((e, k) => {
-        const y = TOP - 8 - (k + 1) * EH, x = SX + 4 + Math.min(e.d, 6) * 8, info = asm.get(e.id) || {};
-        if (e.cur) { pg.rect(SX, y, SW, EH, '0.99 0.93 0.93'); pg.rect(SX, y, 2, EH, PDF_RED); }
-        pg.text(x, y + 10, (e.d ? '• ' : '') + (info.title || e.id), { size: 7.5, bold: e.cur || !e.d, maxW: SX + SW - (e.cur ? 4 : 22) - x, color: e.cur ? PDF_RED : '0.1 0.1 0.1' });
-        pg.text(x + (e.d ? 6 : 0), y + 3, `${info.number || ''}  rev ${info.rev ?? ''}`, { size: 6.3, color: '0.45 0.45 0.45' });
-        if (!e.cur && firstPage.has(e.id)) pg.text(SX + SW - 2, y + 10, `p. ${firstPage.get(e.id)}`, { size: 7, bold: true, color: PDF_RED, align: 'right' });
+      // LEFT TOP — structure tree (like the portal)
+      const TT = H - 30, EH = 17.5, TW = 178;
+      shown.forEach((e, k) => {
+        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = LM + 8 + e.d * 11, info = asm.get(e.id) || {};
+        if (e.cur) pg.rect(LM, y, TW, EH, BLUEBG);
+        if (e.d) pg.line(x - 11, y, x - 11, y + EH, LINE, 0.6);     // guide line of the parent level
+        if (e.open) pg.poly([[x - 3, cy + 1.8], [x + 3, cy + 1.8], [x, cy - 2.4]], GREY);
+        else if (e.closed) pg.poly([[x - 1.8, cy + 3], [x - 1.8, cy - 3], [x + 2.6, cy]], GREY);
+        else pg.circle(x, cy, 2.1, GREY);
+        const label = e.d === 0 ? (info.number || e.id) : (info.title || info.number || e.id);
+        pg.text(x + 8, cy - 2.8, label, { size: 8, color: e.cur ? BLUE : '0.2 0.2 0.22', maxW: LM + 300 - x - 8 });
       });
-      if (entries.length > maxE) pg.text(SX + 4, BOT + 4, `+ ${entries.length - maxE} more`, { size: 7, color: '0.45 0.45 0.45' });
+      let treeBottom = TT - shown.length * EH;
+      if (entries.length > MAXE) { pg.text(LM + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
 
-      // MIDDLE — the drawing
-      const s = sheets.length ? a?.sheets?.[sheets[Math.min(p, sheets.length - 1)]] : null;
-      if (s) await drawImg(pg, s, { x: DX, y: BOT, w: DW, h: TOP + 12 - BOT });
-      else pg.text(DX + DW / 2, (TOP + BOT) / 2, 'Drawing not included', { size: 9, color: '0.6 0.6 0.6', align: 'center' });
+      // LEFT — the drawing, under the structure
+      const s = sheets.length ? a?.sheets?.[sheets[Math.min(p, sheets.length - 1)]] : null, DT = treeBottom - 10, DB = 24;
+      if (s) await drawImg(pg, s, { x: LM, y: DB, w: BX - 30 - LM, h: DT - DB });
+      else pg.text((LM + BX - 30) / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
 
-      // RIGHT — the parts list
-      const c = { item: BX + 3, qty: BX + 40, pn: BX + 46, rev: BX + 104, desc: BX + 128, see: BX + BW - 3 }, top = TOP, rh = 12.5;
-      pg.rect(BX, top - 4, BW, 16, '0.92 0.93 0.95');
-      pg.text(c.item, top + 1, 'ITEM', { size: 7, bold: true });
-      pg.text(c.qty, top + 1, 'QTY', { size: 7, bold: true, align: 'right' });
-      pg.text(c.pn, top + 1, 'PART NUMBER', { size: 7, bold: true });
-      pg.text(c.rev, top + 1, 'REV.', { size: 7, bold: true });
-      pg.text(c.desc, top + 1, 'DESCRIPTION', { size: 7, bold: true });
-      pg.text(c.see, top + 1, 'SEE PAGE', { size: 7, bold: true, align: 'right' });
-      items.slice(p * LS_ROWS, (p + 1) * LS_ROWS).forEach((i, k) => {
-        const y = top - 4 - (k + 1) * rh, ty = y + 3.8, sub = i.subAssembly;
-        if (k % 2) pg.rect(BX, y, BW, rh, '0.975 0.978 0.985');
-        pg.text(c.item, ty, i.pos, { size: 7.5 });
-        pg.text(c.qty, ty, i.qty, { size: 7.5, align: 'right' });
-        pg.text(c.pn, ty, i.partNo, { size: 7.5, bold: !!sub });
-        pg.text(c.rev, ty, i.rev || '—', { size: 7.5 });
-        pg.text(c.desc, ty, i.part?.description || '', { size: 7.5, bold: !!sub, maxW: c.see - 26 - c.desc });
-        if (sub && firstPage.has(sub.id)) pg.text(c.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 7.5, bold: true, color: PDF_RED, align: 'right' });
-        pg.line(BX, y, BX + BW, y, '0.88 0.88 0.9', 0.4);
-      });
-      if (!items.length) pg.text(BX + BW / 2, top - 30, 'Parts list not included', { size: 8, color: '0.6 0.6 0.6', align: 'center' });
-      footer(pg, no, LM); pages.push(pg);
+      // RIGHT — band, number, parts list
+      bandR(pg, BX);
+      pg.text(BX + 2, H - 98, r.number, { size: 17, bold: true });
+      pg.text(BX + 2 + pdfTextW(r.number, 17, true) + 10, H - 98, `Rev. ${r.rev}${p ? '   (continued)' : ''}`, { size: 9, color: GREY });
+      pg.text(BX + 2, H - 113, a?.title || r.title, { size: 8.5, color: '0.4 0.4 0.42', maxW: BW - 4 });
+      const c = { item: BX + 4, photo: BX + 40, qty: BX + 66, pn: BX + 80, desc: BX + 142, see: BR - 4 }, top = H - 140, rh = 18;
+      pg.rect(BX, top - 5, BW, 17, '0.93 0.94 0.95');
+      pg.text(c.item, top, 'ITEM', { size: 7.5, bold: true });
+      pg.text(c.photo, top, 'PHOTO', { size: 7.5, bold: true, align: 'center' });
+      pg.text(c.qty, top, 'QTY', { size: 7.5, bold: true, align: 'center' });
+      pg.text(c.pn, top, 'PART NUMBER', { size: 7.5, bold: true });
+      pg.text(c.desc, top, 'DESCRIPTION', { size: 7.5, bold: true });
+      pg.text(c.see, top, 'SEE PAGE', { size: 7.5, bold: true, align: 'right' });
+      const list = items.slice(p * LS_ROWS, (p + 1) * LS_ROWS);
+      for (let k = 0; k < list.length; k++) {
+        const i = list[k], y = top - 5 - (k + 1) * rh, ty = y + 6.2, sub = i.subAssembly;
+        pg.text(c.item, ty, i.pos, { size: 8 });
+        if (i.part?.image) { try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.photo - 13, y: y + 2, w: 26, h: rh - 4 }); } catch {} }
+        pg.text(c.qty, ty, i.qty, { size: 8, align: 'center' });
+        pg.text(c.pn, ty, i.partNo, { size: 8, bold: !!sub });
+        pg.text(c.desc, ty, i.part?.description || '', { size: 8, bold: !!sub, maxW: c.see - 30 - c.desc });
+        if (sub && firstPage.has(sub.id)) pg.text(c.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 8, color: PDF_RED, align: 'right' });
+        pg.line(BX, y, BR, y, LINE, 0.5);
+      }
+      if (!items.length) pg.text(BX + BW / 2, top - 30, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
+      footR(pg, no); pages.push(pg);
     }
   };
   let n = 0;
@@ -1312,7 +1331,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
       const entries = catalogTocEntries(rows);
       for (let p = 0; p < r.pages; p++) {
         const pg = PDF_STYLE === 'landscape' ? new PdfPage(841.89, 595.28) : new PdfPage(), no = r.page + p, R = pg.w - L, PDF_H = pg.h, TR = PDF_STYLE === 'landscape' ? TOC_ROWS_L : TOC_ROWS;
-        band(pg, `Edition ${edition}`);
+        if (PDF_STYLE === 'landscape') bandR(pg, Math.round(pg.w * 0.566)); else band(pg, `Edition ${edition}`);
         pg.text(L, PDF_H - 80, p ? 'Contents (continued)' : 'Contents', { size: 18, bold: true });
         pg.text(L, PDF_H - 97, `Product structure of ${m.overview?.title || product}`, { size: 9.5, color: '0.3 0.3 0.3' });
         const top = PDF_H - 124, rh = 16;
@@ -1326,7 +1345,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
           pg.text(R - 4, y, firstPage.get(e.id), { size: 9.5, bold: true, align: 'right' });
           pg.line(L, y - 5, R, y - 5, '0.9 0.9 0.92', 0.4);
         });
-        footer(pg, no); pages.push(pg);
+        if (PDF_STYLE === 'landscape') footR(pg, no); else footer(pg, no);
+        pages.push(pg);
       }
     }
     n++;
