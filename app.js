@@ -1427,6 +1427,7 @@ async function adminCatalogPdf(head) {
   const plan = await catalogPlan(mid), rows = plan.rows;
   let edition = plan.cfg.edition || '';
   const kindName = { cover: 'Cover', toc: 'Contents', dwg: 'Drawing', bom: 'Parts list', back: 'Back cover' };
+  const admin = can('admin');
   const thumbOf = r => r.kind === 'cover' ? plan.cfg.cover : r.kind === 'back' ? plan.cfg.back : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet]?.image : null;
   const cpPageLabel = r => {
     if (!r.on) return '<span class="muted">—</span>';
@@ -1441,12 +1442,11 @@ async function adminCatalogPdf(head) {
       <td class="num">${cpPageLabel(r)}</td>
       <td>${thumbOf(r) ? `<img class="cpthumb" src="${thumbOf(r)}" alt="">` : `<span class="cpthumb ph">${r.kind === 'bom' ? '☰' : '≡'}</span>`}</td>
       <td><span class="badge ${r.kind === 'dwg' ? 'b-asm' : r.kind === 'bom' ? 'b-part' : 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sp' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
-      <td style="padding-left:${8 + (r.depth || 0) * 16}px">${esc(r.title)}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}</td>
+      <td style="padding-left:${8 + (r.depth || 0) * 16}px">${esc(r.title)}${(r.kind === 'cover' || r.kind === 'back') ? `<span class="cpimgbtns">${thumbOf(r) ? `<button class="btn sm" data-cpdl="${r.kind}" title="Download the picture used on this page">⬇ Download</button>` : ''}${admin ? `<button class="btn sm" data-cpup="${r.kind}" title="Use another picture for this page (PNG or JPG)">⬆ Upload picture</button>` : ''}</span>` : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
       <td class="nowrap"><button class="btn sm" data-mv="${i}" data-d="-1" ${i ? '' : 'disabled'} title="Move up">↑</button><button class="btn sm" data-mv="${i}" data-d="1" ${i < rows.length - 1 ? '' : 'disabled'} title="Move down">↓</button></td></tr>`).join('');
     $('#cpsum').textContent = `${rows.filter(r => r.on).length} of ${rows.length} items ticked · ${total} PDF pages`;
   };
-  const admin = can('admin');
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><b>${esc(plan.m.name)}</b><span class="muted small">— the pages come from your drawings and the product structure; untick what should not go in, move pages with ↑ ↓</span><span style="flex:1"></span>
       <label class="small">Interior pages <select id="cpstyle"><option value="landscape" ${PDF_STYLE === 'landscape' ? 'selected' : ''}>Landscape — structure | drawing | parts list</option><option value="portrait" ${PDF_STYLE === 'portrait' ? 'selected' : ''}>Portrait — drawing page + parts list page</option></select></label>
@@ -1466,6 +1466,32 @@ async function adminCatalogPdf(head) {
   $('#view').onclick = async e => {
     const on = e.target.closest('[data-on]'), mv = e.target.closest('[data-mv]'), cp = e.target.closest('[data-cp]');
     if (on) { rows[+on.dataset.on].on = on.checked; render(); return; }
+    const dl = e.target.closest('[data-cpdl]'), up = e.target.closest('[data-cpup]');
+    if (dl) {   // download the cover / back cover picture
+      const url = dl.dataset.cpdl === 'cover' ? plan.cfg.cover : plan.cfg.back;
+      const ext = (String(url).match(/^data:image\/(\w+)/)?.[1] || String(url).match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1] || 'png').replace('jpeg', 'jpg');
+      let href = url;
+      if (!/^(data|blob):/.test(url)) { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) return toast('Could not read the picture'); href = URL.createObjectURL(await r.blob()); }
+      const a = document.createElement('a'); a.href = href; a.download = `${plan.m.id}-${dl.dataset.cpdl === 'cover' ? 'cover' : 'back-cover'}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
+      if (href !== url) setTimeout(() => URL.revokeObjectURL(href), 4000);
+      toast('Downloaded: ' + a.download); return;
+    }
+    if (up) {   // upload a new cover / back cover picture
+      const which = up.dataset.cpup, inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp';
+      inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        try {
+          const src = URL.createObjectURL(f), im = new Image();
+          await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error('Not a picture')); im.src = src; });
+          const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
+          cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
+          const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(src);
+          const r = await api(`/api/admin/catalog-pdf/${plan.m.id}/${which}`, { body: { image: cv.toDataURL('image/jpeg', 0.9) } });
+          plan.cfg[which] = r.image; render(); toast(which === 'cover' ? 'New cover picture saved' : 'New back cover picture saved');
+        } catch (er) { toast(er.message || 'Upload failed'); }
+      };
+      inp.click(); return;
+    }
     if (mv) { const i = +mv.dataset.mv, j = i + +mv.dataset.d; if (j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; render(); return; }
     if (!cp) return;
     const c = cp.dataset.cp;

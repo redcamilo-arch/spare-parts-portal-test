@@ -353,3 +353,4 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .cpopts label.off{opacity:.45;cursor:not-allowed}
 .cpopts{flex-direction:column;align-items:flex-start;gap:4px}
 .cprow{display:inline-flex;align-items:center;gap:6px}
+.cpimgbtns{display:inline-flex;gap:6px;margin-left:14px;vertical-align:middle}

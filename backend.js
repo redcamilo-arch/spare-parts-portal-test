@@ -260,6 +260,12 @@ window.STATIC_SITE = true;
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
       return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
+    if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)\/(cover|back)$/)) && M === 'POST') {   // new cover / back cover picture
+      need(u, 'admin');
+      const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
+      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
+      mc[m[2]] = b.image; save(); return { image: b.image };
+    }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)$/)) && M === 'POST') {
       need(u, 'admin');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
