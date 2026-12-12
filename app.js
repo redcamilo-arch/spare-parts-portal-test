@@ -1060,6 +1060,11 @@ class PdfPage {
     this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
   }
   poly(pts, fill) { this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
+  bubble(cx, cy, r, fill, stroke) {   // like the portal: see-through fill (/GA = 40 %) + solid ring
+    const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
+    const path = `${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c`;
+    this.ops.push(`q /GA gs ${fill} rg ${path} f Q ${stroke} RG 0.9 w ${path} S`);
+  }
   circle(cx, cy, r, fill) {
     const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
     this.ops.push(`${fill} rg ${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c f`);
@@ -1095,7 +1100,7 @@ function pdfBuild(pages, images, title) {
     const content = enc.encode(pg.ops.join('\n'));
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
     const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R /XYZ ${l.xyz ? `${pdfNum(l.xyz[0])} ${pdfNum(l.xyz[1])}` : `0 ${pdfNum(pages[l.page].h)}`} 0] >>`).join(' ');
-    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
+    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >> >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
     write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
   });
   const xref = len;
@@ -1284,7 +1289,13 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         }
       }
       if (!items.length) pg.text(BX + BW / 2, top - 30, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
-      // bobbles: sub-assembly → its page; part → its line in the parts list (zoomed)
+      // coloured bobbles (yellow = part, green = sub-assembly), like in the portal
+      if (plan.interactive && plan.colored && place) for (const h of s.hotspots || []) {
+        const it = items.find(i => String(i.pos) === String(h.pos)) || (a?.items || []).find(i => String(i.pos) === String(h.pos)); if (!it) continue;
+        const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(4, 11 / 1000 * place.w);
+        if (it.subAssembly) pg.bubble(bx, by, rr, '0.53 0.94 0.67', '0.09 0.64 0.29'); else pg.bubble(bx, by, rr, '1 0.87 0.34', '0.79 0.54 0.02');
+      }
+      // bobbles: sub-assembly → its page; part → its line in the parts list
       if (plan.interactive && place) for (const h of s.hotspots || []) {
         const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(5, 12 / 1000 * place.w);
         const idx = items.findIndex(i => String(i.pos) === String(h.pos)); if (idx < 0) continue;
@@ -1394,6 +1405,7 @@ async function createCatalogPdf(machineId, override) {
     const plan = await catalogPlan(m.id);
     if (override?.pageStyle) PDF_STYLE = override.pageStyle;
     plan.interactive = override && 'interactive' in override ? !!override.interactive : !!plan.cfg.interactive;
+    plan.colored = plan.interactive && (override && 'colored' in override ? !!override.colored : plan.cfg.colored !== false);
     if (override?.rows) { const by = new Map(plan.rows.map(r => [r.key, r])); plan.rows = override.rows.filter(r => by.has(r.key)).map(r => ({ ...by.get(r.key), on: r.on })); }
     const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
     if (!plan.rows.some(r => r.on)) throw new Error('No pages selected');
@@ -1434,16 +1446,19 @@ async function adminCatalogPdf(head) {
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><b>${esc(plan.m.name)}</b><span class="muted small">— the pages come from your drawings and the product structure; untick what should not go in, move pages with ↑ ↓</span><span style="flex:1"></span>
       <label class="small">Interior pages <select id="cpstyle"><option value="landscape" ${PDF_STYLE === 'landscape' ? 'selected' : ''}>Landscape — structure | drawing | parts list</option><option value="portrait" ${PDF_STYLE === 'portrait' ? 'selected' : ''}>Portrait — drawing page + parts list page</option></select></label>
-      <label class="small" title="Ticked: bobbles, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${plan.cfg.interactive ? 'checked' : ''}> Interactive</label>
       <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:110px"></label></div>
     <div class="toolbar"><button class="btn" data-cp="all">Tick all</button><button class="btn" data-cp="none">Untick all</button><button class="btn" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
       <span id="cpsum" class="muted small"></span><span style="flex:1"></span>
-      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
+      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<span class="cpopts"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${plan.cfg.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${plan.cfg.interactive && plan.cfg.colored !== false ? 'checked' : ''} ${plan.cfg.interactive ? '' : 'disabled'}> <b>Colored bubbles</b></label></span><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
     ${plan.cfg.savedAt ? `<p class="muted small">Selection saved ${esc(plan.cfg.savedAt.slice(0, 16).replace('T', ' '))}${plan.cfg.savedBy ? ' by ' + esc(plan.cfg.savedBy) : ''}. New drawings added to the structure later appear automatically (marked “new”).</p>` : '<p class="muted small">Not saved yet — showing the full product structure.</p>'}
     <div style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th></th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
   render();
   $('#cped').oninput = e => { edition = e.target.value.trim(); };
   $('#cpstyle').onchange = e => { PDF_STYLE = e.target.value; render(); };
+  // Colored bubbles only with Interactive — and ticked by default when Interactive is ticked
+  const syncCol = () => { const on = $('#cpint').checked; $('#cpcol').disabled = !on; $('#cpcoll').classList.toggle('off', !on); };
+  $('#cpint').onchange = () => { $('#cpcol').checked = $('#cpint').checked; syncCol(); };
+  syncCol();
   $('#view').onclick = async e => {
     const on = e.target.closest('[data-on]'), mv = e.target.closest('[data-mv]'), cp = e.target.closest('[data-cp]');
     if (on) { rows[+on.dataset.on].on = on.checked; render(); return; }
@@ -1456,8 +1471,8 @@ async function adminCatalogPdf(head) {
       rows.length = 0; rows.push(...fresh.rows); PDF_STYLE = $('#cpstyle').value;
       render();
     }
-    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked } }); toast('Selection saved'); }
-    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked });
+    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked } }); toast('Selection saved'); }
+    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked });
   };
 }
 

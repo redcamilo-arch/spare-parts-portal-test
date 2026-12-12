@@ -345,3 +345,9 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .bom table th[data-sort="pn"]{white-space:nowrap;text-overflow:clip}
 .pnfilter:focus,.pnfilter.on{width:64px;outline:none;border-color:#14b8a6;box-shadow:0 0 0 2px rgba(20,184,166,.15)}
 .pnfilter.on{background:#f0fdfa}
+
+/* Catalog PDF: Interactive › Colored bubbles */
+.cpopts{display:inline-flex;align-items:center;gap:6px;margin-right:12px;font-size:13px}
+.cpopts label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.cpopts .cparrow{color:#64748b;font-weight:700}
+.cpopts label.off{opacity:.45;cursor:not-allowed}

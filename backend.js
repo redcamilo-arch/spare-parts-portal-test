@@ -258,14 +258,14 @@ window.STATIC_SITE = true;
       need(u, ...STAFF);
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
-      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
+      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)$/)) && M === 'POST') {
       need(u, 'admin');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const layout = b.layout === null ? null : (Array.isArray(b.layout) ? b.layout : []).slice(0, 2000).map(x => ({ key: String(x.key).slice(0, 120), on: !!x.on }));
       db.settings.catalogPdf ??= {};
-      db.settings.catalogPdf[mc.id] = { layout, edition: String(b.edition || '').slice(0, 60), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!b.interactive, savedAt: new Date().toISOString(), savedBy: u.name || u.email };
+      db.settings.catalogPdf[mc.id] = { layout, edition: String(b.edition || '').slice(0, 60), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!b.interactive, colored: !!b.colored, savedAt: new Date().toISOString(), savedBy: u.name || u.email };
       save(); return db.settings.catalogPdf[mc.id];
     }
     if (p === '/api/admin/drawings') {
