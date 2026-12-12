@@ -1261,14 +1261,16 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
       // RIGHT — band, number, parts list
       bandR(pg, BX);
       pg.text(BX + 2, H - 98, r.number, { size: 17, bold: true });
-      pg.text(BX + 2 + pdfTextW(r.number, 17, true) + 10, H - 98, `Rev. ${r.rev}${p ? '   (continued)' : ''}`, { size: 9, color: GREY });
+      const sub2 = [plan.revisions ? `Rev. ${r.rev}` : '', p ? '(continued)' : ''].filter(Boolean).join('   ');
+      if (sub2) pg.text(BX + 2 + pdfTextW(r.number, 17, true) + 10, H - 98, sub2, { size: 9, color: GREY });
       pg.text(BX + 2, H - 113, a?.title || r.title, { size: 8.5, color: '0.4 0.4 0.42', maxW: BW - 4 });
-      const c = { item: BX + 4, photo: BX + 40, qty: BX + 66, pn: BX + 80, desc: BX + 142, see: BR - 4 }, top = H - 140, rh = 18;
+      const c = { item: BX + 4, photo: BX + 40, qty: BX + 66, pn: BX + 80, rev: BX + 140, desc: plan.revisions ? BX + 166 : BX + 142, see: BR - 4 }, top = H - 140, rh = 18;
       pg.rect(BX, top - 5, BW, 17, '0.93 0.94 0.95');
       pg.text(c.item, top, 'ITEM', { size: 7.5, bold: true });
       pg.text(c.photo, top, 'PHOTO', { size: 7.5, bold: true, align: 'center' });
       pg.text(c.qty, top, 'QTY', { size: 7.5, bold: true, align: 'center' });
       pg.text(c.pn, top, 'PART NUMBER', { size: 7.5, bold: true });
+      if (plan.revisions) pg.text(c.rev, top, 'REV.', { size: 7.5, bold: true });
       pg.text(c.desc, top, 'DESCRIPTION', { size: 7.5, bold: true });
       pg.text(c.see, top, 'SEE PAGE', { size: 7.5, bold: true, align: 'right' });
       const list = items.slice(p * LS_ROWS, (p + 1) * LS_ROWS);
@@ -1278,6 +1280,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         if (i.part?.image) { try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.photo - 13, y: y + 2, w: 26, h: rh - 4 }); } catch {} }
         pg.text(c.qty, ty, i.qty, { size: 8, align: 'center' });
         pg.text(c.pn, ty, i.partNo, { size: 8, bold: !!sub });
+        if (plan.revisions) pg.text(c.rev, ty, i.rev || '—', { size: 8 });
         pg.text(c.desc, ty, i.part?.description || '', { size: 8, bold: !!sub, maxW: c.see - 30 - c.desc });
         if (sub && firstPage.has(sub.id)) pg.text(c.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 8, color: PDF_RED, align: 'right' });
         pg.line(BX, y, BR, y, LINE, 0.5);
@@ -1334,14 +1337,14 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         const pg = new PdfPage(), no = r.page + p;
         band(pg, `Edition ${edition}`);
         pg.text(L, PDF_H - 78, r.title + (p ? '  (continued)' : ''), { size: 15, bold: true, maxW: R - L });
-        const meta = [`Part no. ${r.number}`, `Rev. ${r.rev}`, dwgPage.has(r.id) ? `Drawing: page ${dwgPage.get(r.id)}` : 'Drawing: not included'];
+        const meta = [`Part no. ${r.number}`, ...(plan.revisions ? [`Rev. ${r.rev}`] : []), dwgPage.has(r.id) ? `Drawing: page ${dwgPage.get(r.id)}` : 'Drawing: not included'];
         pg.text(L, PDF_H - 95, meta.join('      '), { size: 9.5, color: '0.3 0.3 0.3' });
-        const cols = { item: L + 4, qty: L + 62, pn: L + 74, rev: L + 152, desc: L + 190, see: R - 4 }, top = PDF_H - 122, rh = 14;
+        const cols = { item: L + 4, qty: L + 62, pn: L + 74, rev: L + 152, desc: plan.revisions ? L + 190 : L + 152, see: R - 4 }, top = PDF_H - 122, rh = 14;
         pg.rect(L, top - 4, R - L, 18, '0.92 0.93 0.95');
         pg.text(cols.item, top + 1, 'ITEM', { size: 8, bold: true });
         pg.text(cols.qty, top + 1, 'QTY', { size: 8, bold: true, align: 'right' });
         pg.text(cols.pn, top + 1, 'PART NUMBER', { size: 8, bold: true });
-        pg.text(cols.rev, top + 1, 'REV.', { size: 8, bold: true });
+        if (plan.revisions) pg.text(cols.rev, top + 1, 'REV.', { size: 8, bold: true });
         pg.text(cols.desc, top + 1, 'DESCRIPTION', { size: 8, bold: true });
         pg.text(cols.see, top + 1, 'SEE PAGE', { size: 8, bold: true, align: 'right' });
         items.slice(p * BOM_ROWS, (p + 1) * BOM_ROWS).forEach((i, k) => {
@@ -1351,7 +1354,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
           pg.text(cols.item, ty, i.pos, { size: 9 });
           pg.text(cols.qty, ty, i.qty, { size: 9, align: 'right' });
           pg.text(cols.pn, ty, i.partNo, { size: 9, bold: !!sub });
-          pg.text(cols.rev, ty, i.rev || '—', { size: 9 });
+          if (plan.revisions) pg.text(cols.rev, ty, i.rev || '—', { size: 9 });
           pg.text(cols.desc, ty, i.part?.description || '', { size: 9, bold: !!sub, maxW: cols.see - 50 - cols.desc });
           if (sub && firstPage.has(sub.id)) pg.text(cols.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 9, bold: true, color: PDF_RED, align: 'right' });
           if (plan.interactive && sub && firstPage.has(sub.id)) pg.link(cols.pn - 2, y, cols.desc - 4, y + rh, firstPage.get(sub.id) - 1);
@@ -1368,12 +1371,12 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         pg.text(L, PDF_H - 97, `Product structure of ${m.overview?.title || product}`, { size: 9.5, color: '0.3 0.3 0.3' });
         const top = PDF_H - 124, rh = 16;
         pg.text(L + 4, top, 'ASSEMBLY', { size: 8, bold: true }); pg.text(R - 150, top, 'PART NUMBER', { size: 8, bold: true });
-        pg.text(R - 64, top, 'REV.', { size: 8, bold: true }); pg.text(R - 4, top, 'PAGE', { size: 8, bold: true, align: 'right' });
+        if (plan.revisions) pg.text(R - 64, top, 'REV.', { size: 8, bold: true }); pg.text(R - 4, top, 'PAGE', { size: 8, bold: true, align: 'right' });
         pg.line(L, top - 5, R, top - 5, '0.6 0.6 0.6', 0.6);
         entries.slice(p * TR, (p + 1) * TR).forEach((e, k) => {
           const y = top - 5 - (k + 1) * rh + 5, x = L + 4 + e.depth * 14, top0 = e.depth === 0 && !e.extra;
           pg.text(x, y, (e.depth ? '– ' : '') + e.title, { size: 9.5, bold: top0, maxW: R - 160 - x });
-          pg.text(R - 150, y, e.number, { size: 9.5 }); pg.text(R - 64, y, e.rev, { size: 9.5 });
+          pg.text(R - 150, y, e.number, { size: 9.5 }); if (plan.revisions) pg.text(R - 64, y, e.rev, { size: 9.5 });
           pg.text(R - 4, y, firstPage.get(e.id), { size: 9.5, bold: true, align: 'right' });
           if (plan.interactive && firstPage.has(e.id)) pg.link(L, y - 5, R, y + 11, firstPage.get(e.id) - 1);
           pg.line(L, y - 5, R, y - 5, '0.9 0.9 0.92', 0.4);
@@ -1405,6 +1408,7 @@ async function createCatalogPdf(machineId, override) {
     const plan = await catalogPlan(m.id);
     if (override?.pageStyle) PDF_STYLE = override.pageStyle;
     plan.interactive = override && 'interactive' in override ? !!override.interactive : !!plan.cfg.interactive;
+    plan.revisions = override && 'revisions' in override ? !!override.revisions : !!plan.cfg.revisions;
     plan.colored = plan.interactive && (override && 'colored' in override ? !!override.colored : plan.cfg.colored !== false);
     if (override?.rows) { const by = new Map(plan.rows.map(r => [r.key, r])); plan.rows = override.rows.filter(r => by.has(r.key)).map(r => ({ ...by.get(r.key), on: r.on })); }
     const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
@@ -1449,7 +1453,7 @@ async function adminCatalogPdf(head) {
       <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:110px"></label></div>
     <div class="toolbar"><button class="btn" data-cp="all">Tick all</button><button class="btn" data-cp="none">Untick all</button><button class="btn" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
       <span id="cpsum" class="muted small"></span><span style="flex:1"></span>
-      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<span class="cpopts"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${plan.cfg.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${plan.cfg.interactive && plan.cfg.colored !== false ? 'checked' : ''} ${plan.cfg.interactive ? '' : 'disabled'}> <b>Colored bubbles</b></label></span><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
+      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${plan.cfg.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${plan.cfg.interactive && plan.cfg.colored !== false ? 'checked' : ''} ${plan.cfg.interactive ? '' : 'disabled'}> <b>Colored bubbles</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF (next to the part number, REV. column in the parts list and in the contents). Off by default."><input type="checkbox" id="cprev" ${plan.cfg.revisions ? 'checked' : ''}> Revisions</label></span></span><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
     ${plan.cfg.savedAt ? `<p class="muted small">Selection saved ${esc(plan.cfg.savedAt.slice(0, 16).replace('T', ' '))}${plan.cfg.savedBy ? ' by ' + esc(plan.cfg.savedBy) : ''}. New drawings added to the structure later appear automatically (marked “new”).</p>` : '<p class="muted small">Not saved yet — showing the full product structure.</p>'}
     <div style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th></th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
   render();
@@ -1471,8 +1475,8 @@ async function adminCatalogPdf(head) {
       rows.length = 0; rows.push(...fresh.rows); PDF_STYLE = $('#cpstyle').value;
       render();
     }
-    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked } }); toast('Selection saved'); }
-    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked });
+    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked, revisions: $('#cprev').checked } }); toast('Selection saved'); }
+    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked, revisions: $('#cprev').checked });
   };
 }
 
