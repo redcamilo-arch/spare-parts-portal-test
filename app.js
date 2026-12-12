@@ -1094,7 +1094,7 @@ function pdfBuild(pages, images, title) {
   pages.forEach((pg, i) => {
     const content = enc.encode(pg.ops.join('\n'));
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
-    const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R ${l.xyz ? `/XYZ ${l.xyz.map(pdfNum).join(' ')}` : '/Fit'}] >>`).join(' ');
+    const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R /XYZ ${l.xyz ? `${pdfNum(l.xyz[0])} ${pdfNum(l.xyz[1])}` : `0 ${pdfNum(pages[l.page].h)}`} 0] >>`).join(' ');
     write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
     write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
   });
@@ -1277,9 +1277,10 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         if (sub && firstPage.has(sub.id)) pg.text(c.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 8, color: PDF_RED, align: 'right' });
         pg.line(BX, y, BR, y, LINE, 0.5);
         if (plan.interactive) {
-          if (sub && firstPage.has(sub.id)) pg.link(c.pn - 2, y, BR, y + rh, firstPage.get(sub.id) - 1);          // sub-assembly line → its page
-          const hs = place && (s.hotspots || []).find(h => String(h.pos) === String(i.pos));                         // item number → its bobble on the drawing
-          if (hs) pg.link(BX, y, c.pn - 4, y + rh, no - 1, [place.x + hs.x * place.w - 70, place.y + place.h - hs.y * place.h + 55, 2.5]);
+          // the part number is clickable: sub-assembly → its page; part → its bobble on the drawing
+          const hs = place && (s.hotspots || []).find(h => String(h.pos) === String(i.pos));
+          if (sub && firstPage.has(sub.id)) pg.link(c.pn - 2, y, c.desc - 4, y + rh, firstPage.get(sub.id) - 1);
+          else if (hs) pg.link(c.pn - 2, y, c.desc - 4, y + rh, no - 1, [place.x + hs.x * place.w - 70, place.y + place.h - hs.y * place.h + 55, 0]);
         }
       }
       if (!items.length) pg.text(BX + BW / 2, top - 30, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
@@ -1342,7 +1343,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
           pg.text(cols.rev, ty, i.rev || '—', { size: 9 });
           pg.text(cols.desc, ty, i.part?.description || '', { size: 9, bold: !!sub, maxW: cols.see - 50 - cols.desc });
           if (sub && firstPage.has(sub.id)) pg.text(cols.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 9, bold: true, color: PDF_RED, align: 'right' });
-          if (plan.interactive && sub && firstPage.has(sub.id)) pg.link(cols.pn - 2, y, R, y + rh, firstPage.get(sub.id) - 1);
+          if (plan.interactive && sub && firstPage.has(sub.id)) pg.link(cols.pn - 2, y, cols.desc - 4, y + rh, firstPage.get(sub.id) - 1);
           pg.line(L, y, R, y, '0.88 0.88 0.9', 0.4);
         });
         footer(pg, no); pages.push(pg);
