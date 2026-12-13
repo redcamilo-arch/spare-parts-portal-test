@@ -860,7 +860,7 @@ async function adminPictureList(head) {
 }
 
 /* ---------------- Upload drawings and pictures (administrator only) ----------------
- * The FILE NAME says where each file goes (Bredal convention):
+ * The FILE NAME says where each file goes:
  *   1010010380sp1_002.png     drawing of 1010010380, page (sheet) 1, revision 002
  *   1010010380sp2_002.png     page 2 of the same revision — a part number can have several drawings
  *   1010010380.png            picture (icon) of part 1010010380
@@ -1197,7 +1197,6 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
   const footer = (pg, no, lm = L) => {
     const rm = pg.w - lm;
     pg.line(lm, 34, rm, 34, '0.75 0.75 0.75', 0.5);
-    pg.text(lm, 22, 'Bredal A/S · www.bredal.com', { size: 7.5, color: '0.4 0.4 0.4' });
     pg.text(pg.w / 2, 22, `Edition ${edition} · generated ${today}${ver ? ' · portal ' + ver : ''}`, { size: 7.5, color: '0.4 0.4 0.4', align: 'center' });
     pg.text(rm, 22, `Page ${no}`, { size: 8, bold: true, color: '0.25 0.25 0.25', align: 'right' });
   };
