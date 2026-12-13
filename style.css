@@ -367,3 +367,4 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .prodone{display:grid;grid-template-columns:minmax(260px,420px) 1fr;gap:24px;align-items:start}
 .pphoto.big{border:1px solid var(--line);border-radius:10px}
 .prodone h2{margin:4px 0 6px}
+.expopts{display:grid;gap:8px;margin:14px 0 16px}.expopts label{display:flex;gap:8px;align-items:baseline}

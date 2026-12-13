@@ -586,10 +586,10 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['forside', '🏠 Forside', can('admin')], ['top', '★ Top level', can('admin')], ['bomed', '✏ BOM editor', can('admin')], ['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['revlog', 'Revision log', true], ['trash', '🗑 Deleted', can('admin')]].filter(t => t[2]);
+  const tabs = [['forside', '🏠 Forside', can('admin')], ['top', '★ Top level', can('admin')], ['bomed', '✏ BOM editor', can('admin')], ['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['revlog', 'Revision log', true], ['trash', '🗑 Deleted', can('admin')], ['export', '⬇ Export (ZIP)', can('admin')]].filter(t => t[2]);
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -2226,4 +2226,114 @@ async function scanGoTo(pn) {
     scanClose();
     if (w) location.hash = `#/catalog/${w.assemblyId}?pos=${w.pos[0]}`; else showPart(pn);
   } catch (er) { toast(er.message); }
+}
+
+
+/* =========================================================
+   EXPORT — all the portal's information in one ZIP file (made in the browser, no libraries)
+   ========================================================= */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+async function deflateRaw(u8) { return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); }
+/** entries: [{ name, data: Uint8Array|string, pack?: boolean }] → Blob (ZIP, UTF-8 names; text is compressed, pictures/PDFs stored) */
+async function makeZip(entries, onStep) {
+  const parts = [], central = [], enc = new TextEncoder(), d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let off = 0, i = 0;
+  for (const e of entries) {
+    const raw = typeof e.data === 'string' ? enc.encode(e.data) : e.data, name = enc.encode(e.name);
+    const crc = crc32(raw), packed = e.pack !== false && raw.length > 64 ? await deflateRaw(raw) : null;
+    const body = packed && packed.length < raw.length ? packed : raw, method = body === raw ? 0 : 8;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, method, true); h.setUint16(10, dosTime, true); h.setUint16(12, dosDate, true);
+    h.setUint32(14, crc, true); h.setUint32(18, body.length, true); h.setUint32(22, raw.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(h, name, body);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, method, true); c.setUint16(12, dosTime, true); c.setUint16(14, dosDate, true);
+    c.setUint32(16, crc, true); c.setUint32(20, body.length, true); c.setUint32(24, raw.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    central.push(c, name);
+    off += 30 + name.length + body.length;
+    if (onStep) onStep(++i, entries.length);
+  }
+  const cdSize = central.reduce((s, x) => s + (x.byteLength ?? x.length), 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+const csvCell = v => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+const toCsv = (head, rows) => '\uFEFF' + [head, ...rows].map(r => r.map(csvCell).join(';')).join('\r\n');   // ; and BOM: opens directly in Excel
+const dataUrlBytes = u => { const m = String(u).match(/^data:([\w/+.-]+);base64,(.*)$/); if (!m) return null; const b = atob(m[2]), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return { mime: m[1], bytes: a }; };
+const extOf = mime => ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' })[mime] || 'bin';
+const safeName = s => String(s).replace(/[^\w.-]+/g, '_').slice(0, 80);
+
+async function adminExport(head) {
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">Downloads <b>all the portal's information</b> as one ZIP file on this computer — a backup, and the way to move the data to another place (for example the online database). Nothing is sent anywhere.</p>
+    <div class="expopts">
+      <label><input type="checkbox" checked disabled> <b>Data</b> — products, structure, BOMs, parts, prices, customers, orders, revision log (JSON + CSV files for Excel)</label>
+      <label><input type="checkbox" checked disabled> <b>Pictures you added</b> — part pictures, product photos, uploaded drawings and covers</label>
+      <label><input type="checkbox" id="expdwg"> Drawing pages of the parts books <span class="muted">(about 130 MB)</span></label>
+      <label><input type="checkbox" id="exppdf"> Original PDF parts books <span class="muted">(about 125 MB)</span></label>
+    </div>
+    <div class="row"><button class="btn pri" id="expgo">⬇ Create ZIP</button><span id="expmsg" class="muted small"></span></div></div>`;
+  $('#expgo').onclick = async () => {
+    const btn = $('#expgo'), msg = t => { $('#expmsg').textContent = t; };
+    btn.disabled = true;
+    try {
+      msg('Reading the data…');
+      const { db, exportedAt, version } = await api('/api/admin/export');
+      const files = [], seen = new Map();
+      // pictures stored inside the data (data: URLs) become files; the JSON keeps a reference "zip:files/…"
+      const take = (url, name) => { if (seen.has(url)) return seen.get(url); const x = dataUrlBytes(url); if (!x) return url; const f = `files/${name}.${extOf(x.mime)}`; files.push({ name: f, data: x.bytes, pack: false }); seen.set(url, 'zip:' + f); return 'zip:' + f; };
+      const walk = (v, where) => {
+        if (typeof v === 'string') return v.startsWith('data:') ? take(v, where) : v;
+        if (Array.isArray(v)) return v.map((x, i) => walk(x, `${where}-${i + 1}`));
+        if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, `${where}/${safeName(k)}`)]));
+        return v;
+      };
+      const data = {
+        ...db,
+        parts: Object.fromEntries(Object.entries(db.parts || {}).map(([pn, pt]) => [pn, walk(pt, 'part-pictures/' + safeName(pn))])),
+        machines: (db.machines || []).map(m => walk(m, 'products/' + safeName(m.id))),
+        assemblies: (db.assemblies || []).map(a => walk(a, 'drawings/' + safeName(a.id))),
+      };
+      for (const k of Object.keys(data)) if (!['parts', 'machines', 'assemblies'].includes(k)) data[k] = walk(data[k], 'other/' + safeName(k));
+      // files of the base data (paths /catalog/…): drawing pages, product photos, PDFs
+      const wantDwg = $('#expdwg').checked, wantPdf = $('#exppdf').checked, base = new Set();
+      for (const m of data.machines) { if (String(m.photo).startsWith('/catalog/')) base.add(m.photo); if (wantPdf && m.pdf) base.add(m.pdf); for (const c of [m.cover, m.back]) if (wantDwg && String(c).startsWith('/catalog/')) base.add(c); }
+      if (wantDwg) for (const a of data.assemblies) for (const s of a.sheets || []) if (String(s.image).startsWith('/catalog/')) base.add(s.image);
+      let k = 0;
+      for (const p of base) {
+        msg(`Collecting files ${++k} / ${base.size}…`);
+        const blob = window.LocalAPI ? await window.LocalAPI.fileBlob(p) : await fetch(p, { credentials: 'same-origin' }).then(r => r.ok ? r.blob() : null);
+        if (blob) files.push({ name: p.replace(/^\/catalog\//, 'catalog/'), data: new Uint8Array(await blob.arrayBuffer()), pack: false });
+      }
+      // CSV for Excel
+      const P = Object.values(db.parts || {});
+      const csv = [
+        { name: 'csv/products.csv', data: toCsv(['id', 'name', 'series', 'description', 'top level', 'hidden', 'order'], (db.machines || []).map(m => [m.id, m.name, m.series, m.description, m.overviewId, m.hidden ? 'yes' : '', m.order])) },
+        { name: 'csv/parts.csv', data: toCsv(['part no.', 'description', 'description (DA)', 'unit', 'cost', 'list price', 'stock', 'min. stock', 'location', 'supplier', 'lead days', 'picture'], P.map(p => [p.partNo, p.description, p.descriptionDA, p.unit, p.cost, p.listPrice, p.stock, p.minStock, p.location, p.supplier, p.leadDays, p.image ? 'yes' : ''])) },
+        { name: 'csv/drawings.csv', data: toCsv(['id', 'number', 'rev', 'key', 'title', 'title (DA)', 'product', 'drawing pages', 'BOM lines'], (db.assemblies || []).map(a => [a.id, a.number, a.rev, a.key, a.title, a.titleDA, a.machineId, (a.sheets || []).length, (a.items || []).length])) },
+        { name: 'csv/bom-lines.csv', data: toCsv(['drawing number', 'drawing rev', 'pos.', 'part no.', 'part rev', 'qty', 'description', 'links to drawing'], (db.assemblies || []).flatMap(a => (a.items || []).map(i => [a.number, a.rev, i.pos, i.partNo, i.rev, i.qty, db.parts?.[i.partNo]?.description || '', i.assemblyId || '']))) },
+        { name: 'csv/customers.csv', data: toCsv(['id', 'name', 'VAT no.', 'country', 'address', 'e-mail', 'discount %'], (db.customers || []).map(c => [c.id, c.name, c.vatNo, c.country, c.address, c.email, c.discount])) },
+        { name: 'csv/orders.csv', data: toCsv(['order', 'date', 'customer', 'status', 'reference', 'lines'], (db.orders || []).map(o => [o.number, o.createdAt || o.date || '', o.customerId, o.status, o.reference, (o.lines || []).length])) },
+        { name: 'csv/revision-log.csv', data: toCsv(['date', 'action', 'drawing', 'rev', 'key', 'by', 'details'], (db.revLog || []).map(r => [r.at, r.action, r.number, r.rev, r.key, r.by, r.details || r.note || ''])) },
+      ];
+      const readme = [
+        'SPARE PARTS PORTAL — EXPORT', '', `Exported: ${exportedAt}`, `Portal version: ${version}`, '',
+        'portal-data.json   all the information (the same structure the portal uses). Pictures are not inside it:',
+        '                   a value "zip:files/…" points to the picture file in this ZIP.',
+        'csv/               the same information as tables for Excel (separator ;).',
+        'files/             pictures that were added in the portal (part pictures, photos, uploaded drawings, covers).',
+        'catalog/           files of the imported parts books (product photos; drawing pages and PDFs if chosen).',
+        '', 'User log-ins are listed without passwords.', '',
+      ].join('\r\n');
+      const entries = [{ name: 'README.txt', data: readme }, { name: 'portal-data.json', data: JSON.stringify(data, null, 1) }, ...csv, ...files];
+      msg('Packing the ZIP…');
+      const zip = await makeZip(entries, (i, n) => { if (i % 25 === 0) msg(`Packing ${i} / ${n}…`); });
+      const fname = `portal-export-${new Date().toISOString().slice(0, 10)}.zip`, url = URL.createObjectURL(zip);
+      const a = document.createElement('a'); a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      msg(`Ready: ${fname} — ${(zip.size / 1e6).toFixed(1)} MB, ${entries.length} files`); toast('Downloaded: ' + fname);
+    } catch (er) { msg(''); toast('Export failed: ' + (er.message || er)); }
+    btn.disabled = false;
+  };
 }

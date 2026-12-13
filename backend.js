@@ -12,7 +12,7 @@ window.STATIC_SITE = true;
   const DB_KEY = 'sp-demo-db-v1:' + SITE_ID, KEY_KEY = 'sp-demo-key:' + SITE_ID, USER_KEY = 'sp-demo-user:' + SITE_ID;
   if (/-test$/.test(SITE_ID)) { document.documentElement.classList.add('is-test'); document.title = '[TEST] ' + document.title; }
   let db = null, IMAGES = {}, fresh = null, KEY = null;
-  const BUNDLES = {};   // product id → promise of its loaded drawing pages (img-<ID>.enc)
+  const BUNDLES = {}, BLOBS = {};   // BLOBS: path → Blob (for the ZIP export; fetch() of blob: URLs is blocked by the page's rules)   // product id → promise of its loaded drawing pages (img-<ID>.enc)
   async function decryptRaw(file) {
     const r = await fetch(file, { cache: 'no-cache' }); if (!r.ok) throw err(404, 'File not found: ' + file);
     const buf = new Uint8Array(await r.arrayBuffer());
@@ -22,7 +22,7 @@ window.STATIC_SITE = true;
   function loadBundle(id) {
     return BUNDLES[id] ||= decryptRaw(`img-${id}.enc`).then(b => {
       const n = new DataView(b.buffer).getUint32(0), idx = JSON.parse(new TextDecoder().decode(b.slice(4, 4 + n)));
-      for (const [p, [o, l]] of Object.entries(idx)) IMAGES[p] ??= URL.createObjectURL(new Blob([b.slice(4 + n + o, 4 + n + o + l)], { type: MIMES[p.split('.').pop()] || 'image/png' }));
+      for (const [p, [o, l]] of Object.entries(idx)) if (!IMAGES[p]) { BLOBS[p] = new Blob([b.slice(4 + n + o, 4 + n + o + l)], { type: MIMES[p.split('.').pop()] || 'image/png' }); IMAGES[p] = URL.createObjectURL(BLOBS[p]); }
     }).catch(e => { delete BUNDLES[id]; console.warn(e); });
   }
   // after a route answered: drawing pages of products not loaded yet are fetched now, then the paths become pictures
@@ -62,7 +62,7 @@ window.STATIC_SITE = true;
     sessionStorage.setItem(KEY_KEY, btoa(String.fromCharCode(...raw)));
     for (const [p, b64] of Object.entries(bundle.images)) {
       const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      IMAGES[p] = URL.createObjectURL(new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }));
+      BLOBS[p] = new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }); IMAGES[p] = URL.createObjectURL(BLOBS[p]);
     }
     fresh = bundle.db;
     const saved = localStorage.getItem(DB_KEY);
@@ -177,7 +177,15 @@ window.STATIC_SITE = true;
   const log = (o, u, status, note = '') => o.history.push({ at: new Date().toISOString(), by: u.id, status, note });
   const csv = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 
-  async function call(path, opts = {}) { return withPictures(await call0(path, opts)); }
+  async function call(path, opts = {}) { const r = await call0(path, opts); return /\/api\/admin\/export$/.test(path) ? r : withPictures(r); }
+  // raw file of the base data (drawing page, product photo, original PDF) for the ZIP export
+  async function fileBlob(p) {
+    p = String(p);
+    if (p.startsWith('/catalog/pdfs/')) { const id = p.match(/\/pdfs\/(\w+)\.pdf$/)?.[1]; return id ? new Blob([await decryptRaw(`pdf/${id}.enc`)], { type: 'application/pdf' }) : null; }
+    const rel = p.replace(/^\/catalog\//, ''), id = rel.match(/^pages\/(\w+)\//)?.[1];
+    if (id && !BLOBS[rel]) await loadBundle(id);
+    return BLOBS[rel] || null;
+  }
   async function call0(path, opts = {}) {
     const url = new URL(path, location.href), p = url.pathname.replace(/^.*\/api\//, '/api/'), M = opts.method || (opts.body ? 'POST' : 'GET'), b = opts.body || {};
     if (!db) throw err(401, 'Locked');
@@ -187,6 +195,7 @@ window.STATIC_SITE = true;
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
     if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
+    if (p === '/api/admin/export') { need(u, 'admin'); return { exportedAt: new Date().toISOString(), version: document.querySelector('meta[name=app-version]')?.content || '', db: structuredClone(db) }; }
     if (p === '/api/catalog') return db.machines.map(m => ({ ...m, cover: undefined, back: undefined, photo: m.photo ? img(m.photo) : null, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
@@ -348,5 +357,5 @@ window.STATIC_SITE = true;
     }
     throw err(404, 'Route not found');
   }
-  window.LocalAPI = { call, pdfUrl, reset() { db = structuredClone(fresh); save(); } };
+  window.LocalAPI = { call, pdfUrl, fileBlob, reset() { db = structuredClone(fresh); save(); } };
 })();
