@@ -177,6 +177,20 @@
   }
 
   /* ---- Forside: product card (photo, name, description, order, hidden) ---- */
+  function mergeBase(db, base) {
+    let changed = false;
+    if (!db.baseMachines) { db.baseMachines = db.machines.map(m => m.id); changed = true; }   // products this data set already knew
+    for (const [pn, pt] of Object.entries(base.parts || {})) if (!db.parts[pn]) { db.parts[pn] = structuredClone(pt); changed = true; }
+    const have = new Set(db.assemblies.map(a => a.id));
+    for (const a of base.assemblies || []) if (!have.has(a.id)) { db.assemblies.push(structuredClone(a)); have.add(a.id); changed = true; }
+    for (const m of base.machines || []) {
+      const cur = db.machines.find(x => x.id === m.id);
+      if (!cur) { if (!db.baseMachines.includes(m.id)) { db.machines.push(structuredClone(m)); db.baseMachines.push(m.id); changed = true; } continue; }   // a product deleted here is not brought back
+      for (const k of ['series', 'pdf', 'photo']) if (cur[k] === undefined && m[k] !== undefined) { cur[k] = m[k]; changed = true; }
+      if (!cur.order && m.order) { cur.order = m.order; changed = true; }
+    }
+    return changed;
+  }
   function editMachine(db, id, b) {
     const m = db.machines.find(x => x.id === id); if (!m) throw err(404, 'Unknown product');
     if (b.name !== undefined) { const n = String(b.name).trim().slice(0, 80); if (!n) throw err(400, 'Name is required'); m.name = n; m.model = n; }
@@ -202,6 +216,6 @@
     return r;
   }
 
-  const api = { importBom, machineAssemblyIds, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
+  const api = { importBom, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

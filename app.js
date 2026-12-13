@@ -79,7 +79,7 @@ function route() {
   if (!ME) return;
   const [p, qs] = location.hash.slice(2).split('?'); const parts = p.split('/'); const q = new URLSearchParams(qs || '');
   const R = {
-    catalog: () => parts[1] ? viewCatalog(parts[1], q.get('pos'), +q.get('sheet') || 0) : viewForside(), search: () => viewSearch(q.get('q') || ''), cart: viewCart,
+    catalog: () => parts[1] ? viewCatalog(parts[1], q.get('pos'), +q.get('sheet') || 0) : viewForside(), product: () => viewProduct(parts[1]), search: () => viewSearch(q.get('q') || ''), cart: viewCart,
     orders: () => viewOrders(q.get('status')), order: () => viewOrder(parts[1]), warehouse: () => viewOrders('accepted,picking', 'Warehouse — orders to pick and ship'),
     accounting: viewAccounting, admin: () => viewAdmin(parts[1]), account: viewAccount,
   };
@@ -161,9 +161,10 @@ function initTree(host) {
 let CUR_ASM = null, SEL_POS = null;
 async function viewCatalog(asmId, pos, sheetIdx) {
   const myMachines = new Set((CUSTOMER?.machines || []).map(m => m.machineId));
-  if (!asmId) asmId = CATALOG[0].overviewId;
+  if (!asmId) asmId = (CATALOG.find(m => m.overviewId) || CATALOG[0]).overviewId;
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
-  const tree = CATALOG.map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
+  const mine = CATALOG.filter(m => m.overviewId && (m.overviewId === a.id || (m.assemblyIds || []).includes(a.id)));
+  const tree = (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = can('customer', 'sales', 'admin');
   const sheets = a.sheets || [];
@@ -1121,7 +1122,7 @@ async function pdfLoadImage(url, max = 3000) {   // any picture → JPEG bytes (
 
 /* ---- which pages: default = the product structure; merged with the saved selection ---- */
 async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
-  const m = CATALOG.find(x => x.id === machineId) || CATALOG[0];
+  const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
   const cfg = await api('/api/catalog-pdf/' + m.id), asm = new Map(), rows = [], seen = new Set();
   PDF_STYLE = cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape';
   const get = async id => { if (!asm.has(id)) asm.set(id, await api('/api/assemblies/' + id).catch(() => null)); return asm.get(id); };
@@ -1392,7 +1393,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
 
 /* ---- "Create catalog PDF": ask where to save first (needs the click), then build and write ---- */
 async function createCatalogPdf(machineId, override) {
-  const m = CATALOG.find(x => x.id === machineId) || CATALOG[0];
+  const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
   const edition0 = override?.edition, today = new Date().toISOString().slice(0, 10);
   const name = `${String(m.model || m.name).replace(/[^\w-]+/g, '-')}_spare_parts_list_${today}.pdf`;
   let handle = null;
@@ -1421,7 +1422,7 @@ async function createCatalogPdf(machineId, override) {
 
 /* ---- Administration › Catalog PDF: choose and order the pages ---- */
 async function adminCatalogPdf(head) {
-  const mid = (location.hash.match(/[?&]m=(\w+)/) || [])[1] || CATALOG[0].id;
+  const mid = (location.hash.match(/[?&]m=(\w+)/) || [])[1] || CATALOG.find(x => x.overviewId).id;
   $('#view').innerHTML = `<div class="card">${head}<p class="muted">Reading drawings and structure…</p></div>`;
   const plan = await catalogPlan(mid), rows = plan.rows;
   let edition = plan.cfg.edition || '';
@@ -1783,12 +1784,37 @@ async function viewForside() {
   $('#view').innerHTML = `<div class="forside">
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
       ${ME?.role === 'admin' ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
-    ${list.length ? `<div class="pgrid">${list.map(m => `<a class="pcard${m.hidden ? ' phidden' : ''}" href="#/catalog/${esc(m.overviewId)}" title="Open the top level of ${esc(m.name)}">
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}</div>
-      <div class="pbody"><b>${esc(m.name)}</b>${m.hidden ? ' <span class="badge b-warn">hidden</span>' : ''}
-        ${m.description ? `<p>${esc(m.description)}</p>` : ''}
-        ${m.overview ? `<div class="small muted">${esc(m.overview.number)} · rev ${esc(m.overview.rev)}</div>` : ''}</div></a>`).join('')}</div>`
+    ${list.length ? `<div class="pgrid">${list.map(m => `<a class="pcard${m.hidden ? ' phidden' : ''}" href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}">
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.pdf ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden ? ' <span class="badge b-warn">hidden</span>' : ''}
+        ${m.description ? `<p>${esc(m.description)}</p>` : ''}</div></a>`).join('')}</div>`
       : '<div class="card muted">No products yet.</div>'}</div>`;
+  $('#view').onclick = e => { const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
+}
+
+/* original spare parts book of a product: opens in a new tab (online demo: decrypted in the browser) */
+async function openPdf(m) {
+  if (!m?.pdf) return toast('No PDF for this product');
+  if (!window.LocalAPI) return window.open(m.pdf, '_blank');
+  const w = window.open('', '_blank');   // opened now (on the click), filled when the file is ready
+  if (w) w.document.write('<p style="font:16px system-ui;padding:24px">Opening the PDF…</p>');
+  try {
+    const url = await window.LocalAPI.pdfUrl(m.pdf);
+    if (w) w.location.href = url;
+    else { const l = document.createElement('a'); l.href = url; l.download = (m.name || m.id).replace(/[^\w.-]+/g, '_') + '.pdf'; document.body.appendChild(l); l.click(); l.remove(); toast('New tab blocked by the browser: the PDF was downloaded instead'); }
+  }
+  catch (er) { if (w) w.close(); toast(er.message || 'Could not open the PDF'); }
+}
+
+/* a product without imported drawings: photo, name and its PDF — nothing below */
+async function viewProduct(id) {
+  const m = CATALOG.find(x => x.id === id); if (!m) { location.hash = '#/catalog'; return; }
+  if (m.overviewId) { location.hash = '#/catalog/' + m.overviewId; return; }
+  $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a></div>
+    <div class="card prodone"><div class="pphoto big">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}</div>
+      <div>${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<h2>${esc(m.name)}</h2>${m.description ? `<p class="muted">${esc(m.description)}</p>` : ''}
+        ${m.pdf ? '<button class="btn pri" data-pdf1>📄 Open the spare parts book (PDF)</button>' : ''}</div></div></div>`;
+  const b = $('[data-pdf1]'); if (b) b.onclick = () => openPdf(m);
 }
 
 /* picture file → JPEG data URL, longest side max px */
@@ -1816,11 +1842,17 @@ async function adminForside(head) {
       <div class="ffields">
         <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
         <label>Description (shown under the photo) <textarea name="description" rows="3" maxlength="600">${esc(m.description || '')}</textarea></label>
-        <div class="row"><label>Order <input name="order" type="number" value="${m.order || 0}" style="width:80px"></label>
+        <div class="row"><span class="nowrap"><button type="button" class="btn sm" data-fmv="-1" title="Move earlier on the front page" ${list.indexOf(m) ? '' : 'disabled'}>↑</button><button type="button" class="btn sm" data-fmv="1" title="Move later on the front page" ${list.indexOf(m) < list.length - 1 ? '' : 'disabled'}>↓</button></span> <span class="small muted">place ${list.indexOf(m) + 1} of ${list.length}</span><input name="order" type="hidden" value="${m.order || 0}">
           <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label></div>
         <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : '—'}</b> · <a href="#/admin/top">change ›</a></div>
         <div class="row"><button class="btn pri">Save</button></div></div></form>`).join('')}</div></div>`;
   const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminForside(head); };
+  // ↑ ↓: swap with the neighbour, then number all products 10, 20, 30 … and store the ones that changed
+  $$('[data-fmv]').forEach(btn => btn.onclick = async () => {
+    const i = list.findIndex(m => m.id === btn.closest('.fcard').dataset.m), j = i + +btn.dataset.fmv; if (j < 0 || j >= list.length) return;
+    const ord = list.slice(); [ord[i], ord[j]] = [ord[j], ord[i]];
+    try { for (const [k, m] of ord.entries()) if ((m.order || 0) !== (k + 1) * 10) await api('/api/admin/machines/' + m.id, { body: { order: (k + 1) * 10 } }); reload(); } catch (er) { toast(er.message); }
+  });
   $$('.fcard').forEach(f => {
     const id = f.dataset.m;
     f.onsubmit = async e => { e.preventDefault(); const d = new FormData(f);

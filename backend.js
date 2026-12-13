@@ -11,7 +11,32 @@ window.STATIC_SITE = true;
   const SITE_ID = location.pathname.split('/').filter(Boolean)[0] || 'root';
   const DB_KEY = 'sp-demo-db-v1:' + SITE_ID, KEY_KEY = 'sp-demo-key:' + SITE_ID, USER_KEY = 'sp-demo-user:' + SITE_ID;
   if (/-test$/.test(SITE_ID)) { document.documentElement.classList.add('is-test'); document.title = '[TEST] ' + document.title; }
-  let db = null, IMAGES = {}, fresh = null;
+  let db = null, IMAGES = {}, fresh = null, KEY = null;
+  const BUNDLES = {};   // product id → promise of its loaded drawing pages (img-<ID>.enc)
+  async function decryptRaw(file) {
+    const r = await fetch(file, { cache: 'no-cache' }); if (!r.ok) throw err(404, 'File not found: ' + file);
+    const buf = new Uint8Array(await r.arrayBuffer());
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(16, 28) }, KEY, buf.slice(28)));
+  }
+  const MIMES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+  function loadBundle(id) {
+    return BUNDLES[id] ||= decryptRaw(`img-${id}.enc`).then(b => {
+      const n = new DataView(b.buffer).getUint32(0), idx = JSON.parse(new TextDecoder().decode(b.slice(4, 4 + n)));
+      for (const [p, [o, l]] of Object.entries(idx)) IMAGES[p] ??= URL.createObjectURL(new Blob([b.slice(4 + n + o, 4 + n + o + l)], { type: MIMES[p.split('.').pop()] || 'image/png' }));
+    }).catch(e => { delete BUNDLES[id]; console.warn(e); });
+  }
+  // after a route answered: drawing pages of products not loaded yet are fetched now, then the paths become pictures
+  async function withPictures(v) {
+    const need = new Set(), walk = x => { if (typeof x === 'string') { const m = x.match(/^\/catalog\/pages\/(\w+)\//); if (m && !IMAGES[x.slice(9)]) need.add(m[1]); } else if (x && typeof x === 'object') for (const k in x) walk(x[k]); };
+    walk(v); if (!need.size) return v;
+    await Promise.all([...need].map(loadBundle));
+    const fix = x => typeof x === 'string' ? (x.startsWith('/catalog/pages/') ? IMAGES[x.slice(9)] || x : x) : Array.isArray(x) ? x.map(fix) : (x && typeof x === 'object' && !(x instanceof Blob)) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, fix(y)])) : x;
+    return fix(v);
+  }
+  async function pdfUrl(p) {   // original parts book: pdf/<ID>.enc
+    const id = String(p).match(/\/pdfs\/(\w+)\.pdf$/)?.[1]; if (!id) throw err(404, 'No PDF');
+    return URL.createObjectURL(new Blob([await decryptRaw(`pdf/${id}.enc`)], { type: 'application/pdf' }));
+  }
   const r2 = n => Math.round(n * 100) / 100;
   const enc = new TextEncoder();
 
@@ -32,11 +57,12 @@ window.STATIC_SITE = true;
       ? await crypto.subtle.importKey('raw', Uint8Array.from(atob(rawKeyB64), c => c.charCodeAt(0)), 'AES-GCM', true, ['decrypt'])
       : await deriveKey(password, buf.slice(0, 16));
     const bundle = await decryptBundle(buf, key); // throws if wrong password
+    KEY = key;
     const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
     sessionStorage.setItem(KEY_KEY, btoa(String.fromCharCode(...raw)));
     for (const [p, b64] of Object.entries(bundle.images)) {
       const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      IMAGES[p] = URL.createObjectURL(new Blob([bin], { type: 'image/png' }));
+      IMAGES[p] = URL.createObjectURL(new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }));
     }
     fresh = bundle.db;
     const saved = localStorage.getItem(DB_KEY);
@@ -45,12 +71,14 @@ window.STATIC_SITE = true;
     if (saved && db.builtAt !== fresh.builtAt) db.builtAt = fresh.builtAt;   // (no extra copy: browser storage is small)
     for (const k of Object.keys(localStorage)) if (k.startsWith(DB_KEY + '-before-')) localStorage.removeItem(k);
     for (const k of ['machines', 'assemblies', 'parts', 'customers', 'users', 'orders']) if (!db[k]) db[k] = structuredClone(fresh[k]);
+    // products, drawings and parts added to the base data since this browser saved its data
+    const merged = saved ? window.BomImport.mergeBase(db, fresh) : false;
     // permanent keys: same drawing as in the base data → same key; others get a new one, stored at once
     const baseKey = new Map(fresh.assemblies.filter(a => a.key).map(a => [a.id, a.key])), used = new Set(db.assemblies.map(a => a.key).filter(Boolean));
     const missing = db.assemblies.filter(a => !a.key);
     for (const a of missing) { const k = baseKey.get(a.id); if (k && !used.has(k)) { a.key = k; used.add(k); } }
     window.BomImport.linkAll(db.assemblies);
-    if (missing.length && saved) save();
+    if ((missing.length || merged) && saved) save();
   }
   const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { console.warn('Could not save demo data', e); } };
 
@@ -149,7 +177,8 @@ window.STATIC_SITE = true;
   const log = (o, u, status, note = '') => o.history.push({ at: new Date().toISOString(), by: u.id, status, note });
   const csv = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 
-  async function call(path, opts = {}) {
+  async function call(path, opts = {}) { return withPictures(await call0(path, opts)); }
+  async function call0(path, opts = {}) {
     const url = new URL(path, location.href), p = url.pathname.replace(/^.*\/api\//, '/api/'), M = opts.method || (opts.body ? 'POST' : 'GET'), b = opts.body || {};
     if (!db) throw err(401, 'Locked');
     if (p === '/api/login') { const u = db.users.find(u => u.email === b.email && u.active); if (!u) throw err(401, 'Unknown user'); sessionStorage.setItem(USER_KEY, u.id); return publicUser(u); }
@@ -158,7 +187,7 @@ window.STATIC_SITE = true;
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
     if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
-    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
+    if (p === '/api/catalog') return db.machines.map(m => ({ ...m, cover: undefined, back: undefined, photo: m.photo ? img(m.photo) : null, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
       const a = findAssembly(m[1]); if (!a) throw err(404, 'Not found');
@@ -319,5 +348,5 @@ window.STATIC_SITE = true;
     }
     throw err(404, 'Route not found');
   }
-  window.LocalAPI = { call, reset() { db = structuredClone(fresh); save(); } };
+  window.LocalAPI = { call, pdfUrl, reset() { db = structuredClone(fresh); save(); } };
 })();
