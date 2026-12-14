@@ -1787,7 +1787,7 @@ async function viewForside() {
 async function openPdf(m) {   // the original parts book is on the maker's website: open its page in a new tab
   if (!m?.pdf) return;
   if (!/^https:\/\//.test(m.pdf)) { toast('No link to the parts book'); return; }
-  const w = window.open(m.pdf, '_blank', 'noopener');
+  const w = window.open(m.pdf, '_blank', 'noopener,noreferrer');
   if (!w) toast('The browser blocked the new tab — allow pop-ups for this site');
 }
 
