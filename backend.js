@@ -33,10 +33,6 @@ window.STATIC_SITE = true;
     const fix = x => typeof x === 'string' ? (x.startsWith('/catalog/pages/') ? IMAGES[x.slice(9)] || x : x) : Array.isArray(x) ? x.map(fix) : (x && typeof x === 'object' && !(x instanceof Blob)) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, fix(y)])) : x;
     return fix(v);
   }
-  async function pdfUrl(p) {   // original parts book: pdf/<ID>.enc
-    const id = String(p).match(/\/pdfs\/(\w+)\.pdf$/)?.[1]; if (!id) throw err(404, 'No PDF');
-    return URL.createObjectURL(new Blob([await decryptRaw(`pdf/${id}.enc`)], { type: 'application/pdf' }));
-  }
   const r2 = n => Math.round(n * 100) / 100;
   const enc = new TextEncoder();
 
@@ -190,7 +186,6 @@ window.STATIC_SITE = true;
   // raw file of the base data (drawing page, product photo, original PDF) for the ZIP export
   async function fileBlob(p) {
     p = String(p);
-    if (p.startsWith('/catalog/pdfs/')) { const id = p.match(/\/pdfs\/(\w+)\.pdf$/)?.[1]; return id ? new Blob([await decryptRaw(`pdf/${id}.enc`)], { type: 'application/pdf' }) : null; }
     const rel = p.replace(/^\/catalog\//, ''), id = rel.match(/^pages\/(\w+)\//)?.[1];
     if (id && !BLOBS[rel]) await loadBundle(id);
     return BLOBS[rel] || null;
@@ -388,5 +383,5 @@ window.STATIC_SITE = true;
     }
     throw err(404, 'Route not found');
   }
-  window.LocalAPI = { call, pdfUrl, fileBlob, reset() { db = structuredClone(fresh); save(); } };
+  window.LocalAPI = { call, fileBlob, reset() { db = structuredClone(fresh); save(); } };
 })();

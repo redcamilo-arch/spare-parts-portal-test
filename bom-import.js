@@ -178,6 +178,7 @@
 
   /* ---- Forside: product card (photo, name, description, order, hidden) ---- */
   function mergeBase(db, base) {
+    for (const m of db.machines || []) { const b = (base.machines || []).find(x => x.id === m.id); if (b && String(m.pdf ?? '').startsWith('/catalog/pdfs/')) m.pdf = b.pdf || null; for (const k of ['cover', 'back']) if (String(m[k] ?? '').startsWith('/catalog/pages/')) m[k] = null; }
     let changed = false;
     if (!db.baseMachines) { db.baseMachines = db.machines.map(m => m.id); changed = true; }   // products this data set already knew
     for (const [pn, pt] of Object.entries(base.parts || {})) if (!db.parts[pn]) { db.parts[pn] = structuredClone(pt); changed = true; }

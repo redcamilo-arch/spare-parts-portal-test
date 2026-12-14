@@ -1784,17 +1784,11 @@ async function viewForside() {
 }
 
 /* original spare parts book of a product: opens in a new tab (online demo: decrypted in the browser) */
-async function openPdf(m) {
-  if (!m?.pdf) return toast('No PDF for this product');
-  if (!window.LocalAPI) return window.open(m.pdf, '_blank');
-  const w = window.open('', '_blank');   // opened now (on the click), filled when the file is ready
-  if (w) w.document.write('<p style="font:16px system-ui;padding:24px">Opening the PDF…</p>');
-  try {
-    const url = await window.LocalAPI.pdfUrl(m.pdf);
-    if (w) w.location.href = url;
-    else { const l = document.createElement('a'); l.href = url; l.download = (m.name || m.id).replace(/[^\w.-]+/g, '_') + '.pdf'; document.body.appendChild(l); l.click(); l.remove(); toast('New tab blocked by the browser: the PDF was downloaded instead'); }
-  }
-  catch (er) { if (w) w.close(); toast(er.message || 'Could not open the PDF'); }
+async function openPdf(m) {   // the original parts book is on the maker's website: open its page in a new tab
+  if (!m?.pdf) return;
+  if (!/^https:\/\//.test(m.pdf)) { toast('No link to the parts book'); return; }
+  const w = window.open(m.pdf, '_blank', 'noopener');
+  if (!w) toast('The browser blocked the new tab — allow pop-ups for this site');
 }
 
 /* a product without imported drawings: photo, name and its PDF — nothing below */
@@ -2263,7 +2257,6 @@ async function adminExport(head) {
       <label><input type="checkbox" checked disabled> <b>Data</b> — products, structure, BOMs, parts, prices, customers, orders, revision log (JSON + CSV files for Excel)</label>
       <label><input type="checkbox" checked disabled> <b>Pictures you added</b> — part pictures, product photos, uploaded drawings and covers</label>
       <label><input type="checkbox" id="expdwg"> Drawing pages of the parts books <span class="muted">(about 130 MB)</span></label>
-      <label><input type="checkbox" id="exppdf"> Original PDF parts books <span class="muted">(about 125 MB)</span></label>
     </div>
     <div class="row"><button class="btn pri" id="expgo">⬇ Create ZIP</button><span id="expmsg" class="muted small"></span></div></div>`;
   $('#expgo').onclick = async () => {
@@ -2289,7 +2282,7 @@ async function adminExport(head) {
       };
       for (const k of Object.keys(data)) if (!['parts', 'machines', 'assemblies'].includes(k)) data[k] = walk(data[k], 'other/' + safeName(k));
       // files of the base data (paths /catalog/…): drawing pages, product photos, PDFs
-      const wantDwg = $('#expdwg').checked, wantPdf = $('#exppdf').checked, base = new Set();
+      const wantDwg = $('#expdwg').checked, wantPdf = false, base = new Set();
       for (const m of data.machines) { if (String(m.photo).startsWith('/catalog/')) base.add(m.photo); if (wantPdf && m.pdf) base.add(m.pdf); for (const c of [m.cover, m.back]) if (wantDwg && String(c).startsWith('/catalog/')) base.add(c); }
       if (wantDwg) for (const a of data.assemblies) for (const s of a.sheets || []) if (String(s.image).startsWith('/catalog/')) base.add(s.image);
       let k = 0;
