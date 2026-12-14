@@ -368,3 +368,15 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .pphoto.big{border:1px solid var(--line);border-radius:10px}
 .prodone h2{margin:4px 0 6px}
 .expopts{display:grid;gap:8px;margin:14px 0 16px}.expopts label{display:flex;gap:8px;align-items:baseline}
+.apk{position:relative;display:inline-block;max-width:min(720px,60vw);vertical-align:middle}
+.apk-btn{display:block;width:100%;text-align:left;white-space:pre;overflow:hidden;text-overflow:ellipsis;background:#fff;border:1px solid var(--line,#ccd);border-radius:6px;padding:7px 28px 7px 10px;cursor:pointer;position:relative}
+.apk-btn::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);color:#667}
+.apk-pop{position:absolute;z-index:50;top:calc(100% + 2px);left:0;width:min(760px,80vw);background:#fff;border:1px solid #99a;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px}
+.apk-q{width:100%;box-sizing:border-box;padding:7px 10px;font-size:14px}
+.apk-info{margin:4px 2px}
+.apk-list{max-height:55vh;overflow:auto;font-family:ui-monospace,Consolas,"Cascadia Mono",monospace;font-size:12.5px}
+.apk-grp{font-weight:700;padding:6px 6px 2px;color:#334;position:sticky;top:0;background:#fff}
+.apk-opt{padding:3px 6px 3px 18px;white-space:pre;cursor:pointer;border-radius:4px}
+.apk-opt.cur{font-weight:700}
+.apk-opt.hi,.apk-opt:hover{background:#1f6fd6;color:#fff}
+.apk-none{padding:8px}

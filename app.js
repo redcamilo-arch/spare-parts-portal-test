@@ -2337,3 +2337,48 @@ async function adminExport(head) {
     btn.disabled = false;
   };
 }
+
+/* =========================================================
+   SEARCHABLE DRAWING PICKER — every <select class="asmpick"> gets a filter box.
+   The real <select> stays (hidden) and keeps its value, so the editors' code is unchanged;
+   choosing an entry sets the select's value and fires its normal "change" event.
+   ========================================================= */
+function enhancePicker(sel) {
+  if (sel.dataset.enh) return; sel.dataset.enh = '1';
+  const norm = s => String(s).replace(/ /g, ' ').toLowerCase();
+  const items = [...sel.querySelectorAll('option')].map(o => ({ o, group: o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : '', text: o.textContent, key: norm(o.textContent + ' ' + (o.parentElement.label || '') + ' ' + (typeof CATALOG !== 'undefined' ? CATALOG : []).filter(m => m.overviewId === o.value || (m.assemblyIds || []).includes(o.value)).map(m => m.name).join(' ')) }));
+  const box = document.createElement('div'); box.className = 'apk';
+  box.innerHTML = `<button type="button" class="apk-btn asmpick"></button><div class="apk-pop" hidden><input class="apk-q" placeholder="Filter: drawing number, title or product (e.g. K45)…" autocomplete="off"><div class="apk-info muted small"></div><div class="apk-list" role="listbox"></div></div>`;
+  sel.after(box); sel.style.display = 'none';
+  const btn = box.querySelector('.apk-btn'), pop = box.querySelector('.apk-pop'), q = box.querySelector('.apk-q'), list = box.querySelector('.apk-list'), info = box.querySelector('.apk-info');
+  let shown = [], hi = 0;
+  const label = () => { const o = sel.selectedOptions[0]; btn.textContent = o ? o.textContent : '— choose a drawing —'; btn.title = btn.textContent.replace(/ +/g, ' '); };
+  const draw = () => {
+    const words = norm(q.value).trim().split(/\s+/).filter(Boolean);
+    shown = items.filter(it => words.every(w => it.key.includes(w)));
+    hi = Math.max(0, Math.min(hi, shown.length - 1));
+    let g = null, h = '';
+    shown.forEach((it, i) => {
+      if (it.group !== g) { g = it.group; if (g) h += `<div class="apk-grp">${esc(g)}</div>`; }
+      h += `<div class="apk-opt${i === hi ? ' hi' : ''}${it.o.value === sel.value ? ' cur' : ''}" data-i="${i}" role="option">${esc(it.text)}</div>`;
+    });
+    list.innerHTML = h || '<div class="apk-none muted">No drawing matches</div>';
+    info.textContent = words.length ? `${shown.length} of ${items.length} drawings` : `${items.length} drawings — type to filter`;
+    list.querySelector('.hi')?.scrollIntoView({ block: 'nearest' });
+  };
+  const open = () => { pop.hidden = false; q.value = ''; hi = Math.max(0, items.findIndex(it => it.o.value === sel.value)); draw(); q.focus(); };
+  const close = () => { pop.hidden = true; };
+  const pick = it => { close(); if (!it || it.o.value === sel.value) return; sel.value = it.o.value; label(); sel.dispatchEvent(new Event('change', { bubbles: true })); };
+  btn.onclick = () => pop.hidden ? open() : close();
+  q.oninput = () => { hi = 0; draw(); };
+  q.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); hi = Math.max(0, Math.min(shown.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(shown[hi]); }
+    else if (e.key === 'Escape') { close(); btn.focus(); }
+  };
+  list.onmousedown = e => { const d = e.target.closest('.apk-opt'); if (d) { e.preventDefault(); pick(shown[+d.dataset.i]); } };
+  document.addEventListener('mousedown', e => { if (!box.contains(e.target)) close(); });
+  sel.addEventListener('change', label);
+  label();
+}
+new MutationObserver(() => document.querySelectorAll('select.asmpick:not([data-enh])').forEach(enhancePicker)).observe(document.body, { childList: true, subtree: true });
