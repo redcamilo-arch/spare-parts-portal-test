@@ -78,7 +78,8 @@ window.STATIC_SITE = true;
     const missing = db.assemblies.filter(a => !a.key);
     for (const a of missing) { const k = baseKey.get(a.id); if (k && !used.has(k)) { a.key = k; used.add(k); } }
     window.BomImport.linkAll(db.assemblies);
-    if ((missing.length || merged) && saved) save();
+    const roles = window.Rights.ensureRoles(db);
+    if ((missing.length || merged || roles) && saved) save();
   }
   const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { console.warn('Could not save demo data', e); } };
 
@@ -101,8 +102,7 @@ window.STATIC_SITE = true;
     const card = document.querySelector('#login-form');
     if (card && !card.querySelector('.quick')) {
       const q = document.createElement('div'); q.className = 'quick';
-      const LABEL = { admin: 'Administrator', sales: 'Sales', warehouse: 'Warehouse', accounting: 'Accounting', customer: 'Customer' };
-      q.innerHTML = '<p class="muted small" style="margin:4px 0">Sign in as:</p>' + db.users.map(u => `<button type="button" class="btn wide" data-email="${u.email}">${LABEL[u.role]} — ${u.name}</button>`).join('');
+      q.innerHTML = '<p class="muted small" style="margin:4px 0">Sign in as:</p>' + db.users.filter(u => u.status === 'active').map(u => `<button type="button" class="btn wide" data-email="${u.email}">${esc(window.Rights.roleOf(db, u)?.name || '?')} — ${esc(u.name)}</button>`).join('');
       card.querySelectorAll('label, #login-err + button, .btn.pri').forEach(el => el.remove());
       card.append(q);
       q.onclick = async e => { const b = e.target.closest('[data-email]'); if (!b) return; await call('/api/login', { body: { email: b.dataset.email } }); window.boot(); };
@@ -116,10 +116,14 @@ window.STATIC_SITE = true;
   });
 
   /* ---------- business logic (mirror of server.js) ---------- */
-  const STAFF = ['admin', 'sales', 'warehouse', 'accounting'];
-  const me = () => db.users.find(u => u.id === sessionStorage.getItem(USER_KEY));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const has = (u, r) => window.Rights.has(db, u, r), isCust = u => window.Rights.isCustomerUser(db, u);
+  const me = () => db.users.find(u => u.id === sessionStorage.getItem(USER_KEY) && u.status === 'active' && u.active !== false);
+  const rolesView = () => db.roles.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)).map(r => ({ ...r, members: db.users.filter(x => x.role === r.id).map(x => ({ id: x.id, name: x.name, email: x.email, status: x.status, customerName: db.customers.find(c => c.id === x.customerId)?.name || '' })) }));
   const custOf = u => db.customers.find(c => c.id === u.customerId);
-  const publicUser = u => ({ id: u.id, email: u.email, name: u.name, role: u.role, customerId: u.customerId, customerName: db.customers.find(c => c.id === u.customerId)?.name, active: u.active });
+  const publicUser = u => ({ id: u.id, email: u.email, name: u.name, role: u.role, roleName: window.Rights.roleOf(db, u)?.name || '', isCustomer: isCust(u), rights: window.Rights.rightsOf(db, u),
+    status: u.status, company: u.company || '', phone: u.phone || '', message: u.message || '', createdAt: u.createdAt || null, approvedAt: u.approvedAt || null,
+    customerId: u.customerId, customerName: db.customers.find(c => c.id === u.customerId)?.name, active: u.active });
   const img = p => IMAGES[p.replace(/^\/catalog\//, '')] || p;
   function totals(o) {
     const net = o.lines.reduce((s, l) => s + l.qty * l.unitPrice * (1 - (l.discount || 0) / 100), 0) + (o.shipping?.freightPrice ?? o.freightQuote ?? 0);
@@ -132,8 +136,12 @@ window.STATIC_SITE = true;
   function partView(p, u) {
     if (!p) return null;
     const v = { partNo: p.partNo, description: p.description, image: p.image || null, unit: p.unit, listPrice: p.listPrice, availability: p.stock > 0 ? 'in_stock' : 'on_order', leadDays: p.stock > 0 ? 2 : p.leadDays };
-    if (u.role === 'customer') { const c = custOf(u); v.yourPrice = r2(p.listPrice * (1 - (c?.discount || 0) / 100)); v.discount = c?.discount || 0; }
-    else Object.assign(v, { cost: p.cost, stock: p.stock, minStock: p.minStock, location: p.location, supplier: p.supplier, leadDaysSupplier: p.leadDays, marginPct: p.listPrice ? r2((p.listPrice - p.cost) / p.listPrice * 100) : 0 });
+    if (isCust(u)) { const c = custOf(u); v.yourPrice = r2(p.listPrice * (1 - (c?.discount || 0) / 100)); v.discount = c?.discount || 0; }
+    else {
+      if (has(u, 'catalog.stock')) Object.assign(v, { stock: p.stock, minStock: p.minStock, location: p.location, supplier: p.supplier, leadDaysSupplier: p.leadDays });
+      if (has(u, 'catalog.costs')) Object.assign(v, { cost: p.cost, marginPct: p.listPrice ? r2((p.listPrice - p.cost) / p.listPrice * 100) : 0 });
+    }
+    if (!has(u, 'catalog.prices')) { delete v.listPrice; delete v.yourPrice; delete v.discount; }
     return v;
   }
   /* revisions (same rules as the server): a BOM line links to a sub-assembly only on an exact number_rev match */
@@ -159,7 +167,7 @@ window.STATIC_SITE = true;
   function orderView(o, u) {
     const c = db.customers.find(c => c.id === o.customerId);
     const v = structuredClone({ ...o, customerName: c?.name, totals: totals(o), createdByName: db.users.find(x => x.id === o.createdBy)?.name, history: o.history.map(h => ({ ...h, byName: db.users.find(x => x.id === h.by)?.name || '' })) });
-    if (u.role === 'customer') {
+    if (isCust(u) || !has(u, 'catalog.costs')) {
       v.lines = v.lines.map(({ unitCost, ...l }) => l); delete v.totals.cost; delete v.totals.margin;
       if (v.shipping) v.shipping = { carrier: o.shipping.carrier, tracking: o.shipping.tracking, freightPrice: o.shipping.freightPrice };
       if (v.invoice) { delete v.invoice.cost; delete v.invoice.margin; }
@@ -167,13 +175,14 @@ window.STATIC_SITE = true;
     return v;
   }
   const ACTIONS = {
-    quote: [['sales', 'admin'], ['request', 'quoted'], 'quoted'], accept: [['customer', 'sales', 'admin'], ['quoted'], 'accepted'],
-    reject: [['customer'], ['quoted'], 'cancelled'], cancel: [['sales', 'admin'], ['request', 'quoted', 'accepted'], 'cancelled'],
-    pick: [['warehouse', 'admin'], ['accepted'], 'picking'], ship: [['warehouse', 'admin'], ['picking'], 'shipped'],
-    invoice: [['accounting', 'admin'], ['shipped'], 'invoiced'], paid: [['accounting', 'admin'], ['invoiced'], 'paid'],
+    quote: [['orders.manage'], ['request', 'quoted'], 'quoted'], accept: [['own', 'orders.manage'], ['quoted'], 'accepted'],
+    reject: [['own'], ['quoted'], 'cancelled'], cancel: [['orders.manage'], ['request', 'quoted', 'accepted'], 'cancelled'],
+    pick: [['warehouse'], ['accepted'], 'picking'], ship: [['warehouse'], ['picking'], 'shipped'],
+    invoice: [['accounting'], ['shipped'], 'invoiced'], paid: [['accounting'], ['invoiced'], 'paid'],
   };
+  const mayAct = (A, u, o) => A[0].some(r => r === 'own' ? isCust(u) && o.customerId === u.customerId && has(u, 'order.create') : has(u, r));
   const err = (status, msg) => Object.assign(new Error(msg), { status });
-  const need = (u, ...roles) => { if (!roles.includes(u.role)) throw err(403, 'Not allowed'); };
+  const need = (u, ...rights) => { if (!rights.some(r => has(u, r))) throw err(403, 'Your account type does not allow this'); };
   const log = (o, u, status, note = '') => o.history.push({ at: new Date().toISOString(), by: u.id, status, note });
   const csv = v => { v = String(v ?? ''); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
 
@@ -189,13 +198,13 @@ window.STATIC_SITE = true;
   async function call0(path, opts = {}) {
     const url = new URL(path, location.href), p = url.pathname.replace(/^.*\/api\//, '/api/'), M = opts.method || (opts.body ? 'POST' : 'GET'), b = opts.body || {};
     if (!db) throw err(401, 'Locked');
-    if (p === '/api/login') { const u = db.users.find(u => u.email === b.email && u.active); if (!u) throw err(401, 'Unknown user'); sessionStorage.setItem(USER_KEY, u.id); return publicUser(u); }
+    if (p === '/api/login') { const u = db.users.find(u => u.email === b.email && u.status === 'active' && u.active !== false); if (!u) throw err(401, 'Unknown user'); sessionStorage.setItem(USER_KEY, u.id); return publicUser(u); }
     const u = me(); if (!u) throw err(401, 'Not signed in');
     if (p === '/api/logout') { sessionStorage.removeItem(USER_KEY); return { ok: true }; }
-    if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: u.role === 'customer' ? custOf(u) : null };
+    if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: isCust(u) ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
     if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
-    if (p === '/api/admin/export') { need(u, 'admin'); return { exportedAt: new Date().toISOString(), version: document.querySelector('meta[name=app-version]')?.content || '', db: structuredClone(db) }; }
+    if (p === '/api/admin/export') { need(u, 'admin.export'); return { exportedAt: new Date().toISOString(), version: document.querySelector('meta[name=app-version]')?.content || '', db: structuredClone(db) }; }
     if (p === '/api/catalog') return db.machines.map(m => ({ ...m, cover: undefined, back: undefined, photo: m.photo ? img(m.photo) : null, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;
     if ((m = p.match(/^\/api\/assemblies\/(\w+)$/))) {
@@ -209,11 +218,11 @@ window.STATIC_SITE = true;
       return Object.values(db.parts).filter(pt => { const h = (pt.partNo + ' ' + pt.description + ' ' + (pt.descriptionDA || '') + ' ' + whereUsed(pt.partNo).map(w => w.title).join(' ')).toLowerCase(); return terms.every(t => h.includes(t)); }).slice(0, 60).map(pt => ({ ...partView(pt, u), whereUsed: whereUsed(pt.partNo), revisions: revisionsOf(pt.partNo) }));
     }
     if ((m = p.match(/^\/api\/parts\/(\w+)$/))) { const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Not found'); return { ...partView(pt, u), whereUsed: whereUsed(pt.partNo), revisions: revisionsOf(pt.partNo) }; }
-    const canSee = o => STAFF.includes(u.role) || o.customerId === u.customerId;
+    const canSee = o => (!isCust(u) && ['orders.manage', 'warehouse', 'accounting'].some(r => has(u, r))) || (!!u.customerId && o.customerId === u.customerId);
     if (p === '/api/orders' && M === 'GET') { const st = url.searchParams.get('status'); return db.orders.filter(o => canSee(o) && (!st || st.split(',').includes(o.status))).slice().reverse().map(o => orderView(o, u)); }
     if (p === '/api/orders' && M === 'POST') {
-      need(u, 'customer', 'sales', 'admin');
-      const cust = db.customers.find(c => c.id === (u.role === 'customer' ? u.customerId : b.customerId)); if (!cust) throw err(400, 'Invalid customer');
+      need(u, 'order.create');
+      const cust = db.customers.find(c => c.id === (isCust(u) ? u.customerId : b.customerId)); if (!cust) throw err(400, 'Invalid customer');
       const lines = (b.lines || []).map(l => ({ p: db.parts[l.partNo], qty: Math.max(1, Math.floor(+l.qty || 1)) })).filter(l => l.p).map(({ p, qty }) => ({ partNo: p.partNo, description: p.description, qty, unitCost: p.cost, unitPrice: p.listPrice, discount: cust.discount }));
       if (!lines.length) throw err(400, 'The order has no lines');
       const o = { id: 'O' + db.settings.nextOrder, number: `ORD-${new Date().getFullYear()}-${String(db.settings.nextOrder++).padStart(4, '0')}`, customerId: cust.id, createdBy: u.id, createdAt: new Date().toISOString(), status: 'request', reference: String(b.reference || ''), machineSerial: String(b.machineSerial || ''), notes: String(b.notes || ''), lines, history: [], shipping: null, invoice: null };
@@ -224,7 +233,7 @@ window.STATIC_SITE = true;
       const o = db.orders.find(o => o.id === m[1]); if (!o || !canSee(o)) throw err(404, 'Not found');
       if (b.action === 'note') { log(o, u, o.status, String(b.note || '')); save(); return orderView(o, u); }
       const A = ACTIONS[b.action]; if (!A) throw err(400, 'Unknown action');
-      if (!A[0].includes(u.role)) throw err(403, 'Your role cannot do this');
+      if (!mayAct(A, u, o)) throw err(403, 'Your account type cannot do this');
       if (!A[1].includes(o.status)) throw err(409, `Cannot "${b.action}" an order with status ${o.status}`);
       if (b.action === 'quote') {
         if (Array.isArray(b.lines)) { o.lines = b.lines.map(l => { const pt = db.parts[l.partNo]; return pt && { partNo: pt.partNo, description: pt.description, qty: Math.max(1, Math.floor(+l.qty || 1)), unitCost: pt.cost, unitPrice: r2(Math.max(0, +l.unitPrice || pt.listPrice)), discount: Math.min(100, Math.max(0, +l.discount || 0)) }; }).filter(Boolean); if (!o.lines.length) throw err(400, 'No lines'); }
@@ -240,7 +249,7 @@ window.STATIC_SITE = true;
       o.status = A[2]; log(o, u, o.status, String(b.note || '')); save(); return orderView(o, u);
     }
     if (p === '/api/accounting') {
-      need(u, 'accounting', 'admin');
+      need(u, 'accounting');
       const inv = db.orders.filter(o => o.invoice).map(o => ({ order: o.number, orderId: o.id, customer: db.customers.find(c => c.id === o.customerId)?.name, ...o.invoice }));
       const sum = k => r2(inv.reduce((s, i) => s + i[k], 0)); const byMonth = {}, pipeline = {};
       inv.forEach(i => { const k = i.date.slice(0, 7); const x = byMonth[k] ||= { month: k, net: 0, cost: 0, margin: 0, count: 0 }; x.net += i.net; x.cost += i.cost; x.margin += i.margin; x.count++; });
@@ -248,64 +257,86 @@ window.STATIC_SITE = true;
       return { invoices: inv.reverse(), kpi: { net: sum('net'), cost: sum('cost'), margin: sum('margin'), vat: sum('vat'), receivable: r2(inv.filter(i => !i.paidAt).reduce((s, i) => s + i.gross, 0)), stockValue: r2(Object.values(db.parts).reduce((s, p) => s + p.stock * p.cost, 0)) }, byMonth: Object.values(byMonth).sort((a, b) => a.month.localeCompare(b.month)), pipeline: Object.values(pipeline) };
     }
     if (p === '/api/accounting/export.csv') {
-      need(u, 'accounting', 'admin');
+      need(u, 'accounting');
       const rows = [['invoice', 'date', 'due_date', 'order', 'customer', 'vat_no', 'part_no', 'description', 'qty', 'unit_price', 'discount_pct', 'line_net', 'line_cost', 'vat_pct', 'paid']];
       for (const o of db.orders.filter(o => o.invoice)) { const c = db.customers.find(c => c.id === o.customerId); for (const l of o.lines) rows.push([o.invoice.number, o.invoice.date.slice(0, 10), o.invoice.dueDate.slice(0, 10), o.number, c?.name, c?.vatNo, l.partNo, l.description, l.qty, l.unitPrice, l.discount, r2(l.qty * l.unitPrice * (1 - l.discount / 100)), r2(l.qty * l.unitCost), db.settings.vatRate, o.invoice.paidAt ? 'yes' : 'no']); }
       return '﻿' + rows.map(r => r.map(csv).join(';')).join('\r\n');
     }
-    if (p === '/api/admin/parts' && M === 'GET') { need(u, ...STAFF); return Object.values(db.parts).map(pt => ({ ...pt, usedIn: whereUsed(pt.partNo).length })); }
+    if (p === '/api/admin/parts' && M === 'GET') {
+      need(u, 'admin.parts', 'admin.parts.edit');
+      const hide = [...(has(u, 'catalog.costs') ? [] : ['cost']), ...(has(u, 'catalog.stock') ? [] : ['stock', 'minStock', 'location', 'supplier', 'leadDays']), ...(has(u, 'catalog.prices') ? [] : ['listPrice'])];
+      return Object.values(db.parts).map(pt => { const v = { ...pt, usedIn: whereUsed(pt.partNo).length }; for (const k of hide) delete v[k]; return v; });
+    }
     if (p === '/api/admin/parts' && M === 'POST') {
-      need(u, 'admin'); const pn = String(b.partNo || '').trim(); if (!/^[\w.-]{2,30}$/.test(pn)) throw err(400, 'Invalid part number');
+      need(u, 'admin.parts.edit'); const pn = String(b.partNo || '').trim(); if (!/^[\w.-]{2,30}$/.test(pn)) throw err(400, 'Invalid part number');
       const prev = db.parts[pn] || { unit: 'pcs' };
       db.parts[pn] = { ...prev, partNo: pn, description: String(b.description || prev.description || ''), cost: r2(+b.cost || 0), listPrice: r2(+b.listPrice || 0), stock: Math.floor(+b.stock || 0), minStock: Math.floor(+b.minStock || 0), location: String(b.location || ''), supplier: String(b.supplier || ''), leadDays: Math.floor(+b.leadDays || 0) };
       save(); return db.parts[pn];
     }
     if ((m = p.match(/^\/api\/admin\/parts\/([\w.-]+)\/image$/)) && M === 'POST') {
-      need(u, 'admin'); const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Unknown part');
+      need(u, 'admin.parts.edit'); const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Unknown part');
       if (b.image === null || b.image === '') { if (pt.image) window.Trash.add(db, 'picture', `Picture of ${pt.partNo}${pt.description ? ' · ' + pt.description : ''}`, { partNo: pt.partNo, image: pt.image }, u.name || u.email); delete pt.image; }
       else if (typeof b.image !== 'string' || b.image.length > 600000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.image)) throw err(400, 'Picture must be a JPEG/PNG/WebP under ~400 KB');
       else pt.image = b.image;
       save(); return { ok: true };
     }
     if (p === '/api/admin/parts/import') throw err(400, 'CSV import is available in the full (server) version.');
-    if (p === '/api/admin/customers' && M === 'GET') { need(u, 'admin', 'sales', 'accounting'); return db.customers; }
+    if (p === '/api/admin/customers' && M === 'GET') { need(u, 'admin.customers', 'admin.customers.edit', 'orders.manage', 'admin.users'); return db.customers; }
     if (p === '/api/admin/customers' && M === 'POST') {
-      need(u, 'admin', 'sales'); let c = db.customers.find(c => c.id === b.id);
+      need(u, 'admin.customers.edit'); let c = db.customers.find(c => c.id === b.id);
       if (!c) { c = { id: 'C' + (1001 + db.customers.length), machines: [] }; db.customers.push(c); }
       Object.assign(c, { name: String(b.name || ''), vatNo: String(b.vatNo || ''), country: String(b.country || ''), address: String(b.address || ''), email: String(b.email || ''), discount: Math.min(60, Math.max(0, +b.discount || 0)), machines: Array.isArray(b.machines) ? b.machines : c.machines });
       save(); return c;
     }
-    if (p === '/api/admin/users' && M === 'GET') { need(u, 'admin'); return db.users.map(publicUser); }
+    if (p === '/api/admin/users' && M === 'GET') { need(u, 'admin.users'); return db.users.map(publicUser); }
+    if ((m = p.match(/^\/api\/admin\/users\/(\w+)\/delete$/))) {
+      need(u, 'admin.users'); const x = db.users.find(x => x.id === m[1]); if (!x) throw err(404, 'Not found');
+      if (x.id === u.id) throw err(400, 'You cannot delete your own account');
+      if (db.orders.some(o => o.createdBy === x.id) && x.status !== 'pending') throw err(409, 'This account has orders — block it instead of deleting it');
+      db.users = db.users.filter(y => y !== x); save(); return { ok: true };
+    }
+    if (p === '/api/admin/roles' && M === 'GET') { need(u, 'admin.users'); return rolesView(); }
+    if (p === '/api/admin/roles' && M === 'POST') { need(u, 'admin.users'); window.Rights.saveRole(db, b); save(); return rolesView(); }
+    if (p === '/api/admin/roles/order') { need(u, 'admin.users'); window.Rights.orderRoles(db, b.ids || []); save(); return rolesView(); }
+    if ((m = p.match(/^\/api\/admin\/roles\/(\w+)\/delete$/))) { need(u, 'admin.users'); window.Rights.deleteRole(db, m[1]); save(); return rolesView(); }
     if (p === '/api/admin/users' && M === 'POST') {
-      need(u, 'admin'); let x = db.users.find(x => x.id === b.id);
-      if (!x) { x = { id: 'U' + (200 + db.users.length) }; db.users.push(x); }
-      Object.assign(x, { email: String(b.email).trim(), name: String(b.name || ''), role: b.role, customerId: b.role === 'customer' ? b.customerId : null, active: b.active !== false });
+      need(u, 'admin.users');
+      const role = db.roles.find(r => r.id === b.role); if (!role) throw err(400, 'Choose the account type');
+      if (role.isCustomer && !db.customers.some(c => c.id === b.customerId)) throw err(400, 'Choose the customer for this account');
+      const status = b.status || 'active'; if (!['pending', 'active', 'blocked'].includes(status)) throw err(400, 'Invalid status');
+      let x = db.users.find(x => x.id === b.id);
+      if (!x) { if (db.users.some(y => y.email.toLowerCase() === String(b.email).trim().toLowerCase())) throw err(400, 'Email already exists'); x = { id: 'U' + Date.now().toString(36), createdAt: new Date().toISOString() }; db.users.push(x); }
+      const before = { ...x };
+      Object.assign(x, { email: String(b.email).trim(), name: String(b.name || ''), company: String(b.company ?? x.company ?? ''), phone: String(b.phone ?? x.phone ?? ''), role: b.role, customerId: role.isCustomer ? b.customerId : null, status, active: status !== 'blocked' });
+      if (status === 'active' && before.status !== 'active') { x.approvedAt = new Date().toISOString(); x.approvedBy = u.id; }
+      if (!db.users.some(y => y.role === 'admin' && y.status === 'active')) { Object.assign(x, before); throw err(400, 'There must always be at least one active Administrator'); }
+      if (x.id === u.id && !window.Rights.has(db, x, 'admin.users')) { Object.assign(x, before); throw err(400, 'You cannot take away your own right to manage users'); }
       save(); return publicUser(x);
     }
-    if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
-    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)$/))) { need(u, 'admin'); try { const r = window.BomImport.editMachine(db, m[1], b); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
-    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/top$/))) { need(u, 'admin'); try { const r = window.BomImport.setTop(db, m[1], b.assemblyId, u.name || u.email); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
-    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/rev$/))) { need(u, 'admin'); try { const r = window.BomImport.changeRev(db, m[1], b.rev, { linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
-    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/bom$/))) { need(u, 'admin'); try { const r = window.BomImport.saveBom(db, m[1], b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
-    if (p === '/api/admin/revlog') { need(u, ...STAFF); return (db.revLog || []).slice().reverse(); }
-    if (p === '/api/admin/trash') { need(u, 'admin'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
-    if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies, by: u.name || u.email }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
-    if (p === '/api/admin/import/log') { need(u, 'admin'); return (db.importLog || []).slice().reverse(); }
+    if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin.drawings'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
+    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.editMachine(db, m[1], b); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/top$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.setTop(db, m[1], b.assemblyId, u.name || u.email); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/rev$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.changeRev(db, m[1], b.rev, { linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/bom$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.saveBom(db, m[1], b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if (p === '/api/admin/revlog') { need(u, 'admin.revlog'); return (db.revLog || []).slice().reverse(); }
+    if (p === '/api/admin/trash') { need(u, 'admin.drawings'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
+    if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin.drawings'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies, by: u.name || u.email }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    if (p === '/api/admin/import/log') { need(u, 'admin.drawings'); return (db.importLog || []).slice().reverse(); }
     /* printed spare-parts list (PDF): cover/back images + the saved page selection per product */
     if ((m = p.match(/^\/api\/catalog-pdf\/(\w+)$/))) {
-      need(u, ...STAFF);
+      need(u, 'catalog.makepdf', 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
       return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)\/(cover|back)$/)) && M === 'POST') {   // new cover / back cover picture
-      need(u, 'admin');
+      need(u, 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
       mc[m[2]] = b.image; save(); return { image: b.image };
     }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)$/)) && M === 'POST') {
-      need(u, 'admin');
+      need(u, 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const layout = b.layout === null ? null : (Array.isArray(b.layout) ? b.layout : []).slice(0, 2000).map(x => ({ key: String(x.key).slice(0, 120), on: !!x.on }));
       db.settings.catalogPdf ??= {};
@@ -313,7 +344,7 @@ window.STATIC_SITE = true;
       save(); return db.settings.catalogPdf[mc.id];
     }
     if (p === '/api/admin/drawings') {
-      need(u, ...STAFF);
+      need(u, 'admin.drawings', 'admin.parts', 'admin.settings', 'catalog.makepdf');
       return db.assemblies.map(a => ({ id: a.id, number: a.number, rev: a.rev, title: a.title, machineId: a.machineId,
         overview: db.machines.some(x => x.overviewId === a.id), linked: isLinked(a), lines: a.items.length,
         sheets: (a.sheets || []).map((s, i) => ({ index: i, page: i + 1, balloons: (s.hotspots || []).length, uploaded: String(s.image).startsWith('data:') })),
@@ -321,7 +352,7 @@ window.STATIC_SITE = true;
         .sort((x, y) => x.number.localeCompare(y.number) || String(x.rev).localeCompare(String(y.rev)));
     }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/delete$/))) {
-      need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
+      need(u, 'admin.drawings'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
       if (b.confirm !== a.id) throw err(400, `Confirmation does not match — type ${a.id}`);
       if (Number.isInteger(b.sheet)) { if (!a.sheets?.[b.sheet]) throw err(404, 'Page not found'); window.Trash.add(db, 'sheet', `${a.number} rev ${a.rev} — page ${b.sheet + 1}${a.title ? ' · ' + a.title : ''}`, { assemblyId: a.id, index: b.sheet, sheet: a.sheets[b.sheet] }, u.name || u.email); a.sheets.splice(b.sheet, 1); save(); return { ok: true, deleted: `${a.id} page ${b.sheet + 1}` }; }
       if (db.machines.some(x => x.overviewId === a.id)) throw err(409, 'This is the complete-machine drawing and cannot be deleted');
@@ -332,7 +363,7 @@ window.STATIC_SITE = true;
       linkAssemblies(); save(); return { ok: true, deleted: a.id };
     }
     if (p === '/api/admin/assemblies/new-revision') {
-      need(u, 'admin'); const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
+      need(u, 'admin.drawings'); const number = String(b.number || '').trim(), rev = fmtRev(String(b.rev || '').trim());
       if (!/^[\w.-]{2,30}$/.test(number) || !rev) throw err(400, 'Number and revision are required');
       const id = asmId(number, rev); if (db.assemblies.some(a => a.id === id)) throw err(409, `${number} rev ${rev} already exists`);
       if (!/^data:image\/(png|jpeg|webp);base64,/.test(String(b.image || ''))) throw err(400, 'A drawing image (PNG/JPG) is required');
@@ -345,7 +376,7 @@ window.STATIC_SITE = true;
       save(); return a;
     }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)$/))) {
-      need(u, 'admin'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
+      need(u, 'admin.drawings'); const a = db.assemblies.find(a => a.id === m[1]); if (!a) throw err(404, 'Not found');
       const si = Math.max(0, +b.sheet || 0);
       if (b.image) {
         const sheet = { image: b.image, rotate: 0, w: +b.w || 1600, h: +b.h || 1100, sheetNo: 'upload', hotspots: [] }, ri = Number.isInteger(b.replaceSheet) ? b.replaceSheet : -1;

@@ -9,9 +9,8 @@ let ME = null, SETTINGS = null, CUSTOMER = null, CATALOG = null;
 const money = n => (n == null ? '—' : (+n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + (SETTINGS?.currency || ''));
 const fdate = d => d ? new Date(d).toLocaleDateString('en-GB') : '';
 const fdt = d => d ? new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '';
-const isStaff = () => ME && ME.role !== 'customer';
-const can = (...r) => ME && r.includes(ME.role);
-const ROLE = { admin: 'Administrator', sales: 'Sales', warehouse: 'Warehouse', accounting: 'Accounting', customer: 'Customer' };
+const isStaff = () => ME && !ME.isCustomer;
+const has = (...r) => !!ME && r.some(x => (ME.rights || []).includes(x));   // does my account type have one of these rights?
 
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
 async function api(path, opts = {}) {
@@ -49,6 +48,11 @@ $('#logout').onclick = async () => { await api('/api/logout', { method: 'POST', 
 // discreet camera button inside the search field → photo scan
 $('#gsearch').insertAdjacentHTML('beforeend', '<button type="button" id="scanbtn" title="Find a part from a photo"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.6"/></svg></button>');
 $('#scanbtn').addEventListener('click', () => scanOpen());
+// sign-in page: "Request an account" (server version; the online version gets it with the online accounts)
+if (!window.LocalAPI) {
+  $('#login-form').insertAdjacentHTML('beforeend', '<p class="small center" style="margin:14px 0 0">No account yet? <a href="#" id="signup-link">Request an account</a></p>');
+  $('#signup-link').onclick = e => { e.preventDefault(); showSignup(); };
+}
 $('#gsearch').addEventListener('submit', e => { e.preventDefault(); location.hash = '#/search?q=' + encodeURIComponent($('#gq').value.trim()); });
 
 async function boot() {
@@ -56,7 +60,9 @@ async function boot() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#company').textContent = SETTINGS.company; $('#uname').textContent = `${ME.name}${ME.customerName ? ' · ' + ME.customerName : ''}`;
   CATALOG = await api('/api/catalog');
+  $('#scanbtn').hidden = !has('tools.photosearch');
   renderNav(); route();
+  if (has('admin.users')) api('/api/admin/users').then(us => { ME.pendingCount = us.filter(u => u.status === 'pending').length; renderNav(); }).catch(() => { });
 }
 
 /* ---------------- Navigation ---------------- */
@@ -65,11 +71,11 @@ function renderNav() {
   const n = Object.keys(getCart()).length;
   const items = [
     ['catalog', 'Catalogue', true],
-    ['cart', `Current order${n ? `<span class="count">${n}</span>` : ''}`, can('customer', 'sales', 'admin')],
-    ['orders', ME.role === 'customer' ? 'My orders' : 'Orders', true],
-    ['warehouse', 'Warehouse', can('warehouse', 'admin')],
-    ['accounting', 'Accounting', can('accounting', 'admin')],
-    ['admin', 'Administration', isStaff()],
+    ['cart', `Current order${n ? `<span class="count">${n}</span>` : ''}`, has('order.create')],
+    ['orders', ME.isCustomer ? 'My orders' : 'Orders', has('order.create', 'orders.manage', 'warehouse', 'accounting')],
+    ['warehouse', 'Warehouse', has('warehouse')],
+    ['accounting', 'Accounting', has('accounting')],
+    ['admin', `Administration${ME.pendingCount ? `<span class="count" title="New account requests">${ME.pendingCount}</span>` : ''}`, adminTabs().length > 0],
   ];
   const cur = location.hash.split(/[/?]/)[1] || 'catalog';
   $('#nav').innerHTML = items.filter(i => i[2]).map(([k, l]) => `<a href="#/${k}" class="${cur === k || (cur === 'order' && k === 'orders') ? 'active' : ''}">${l}</a>`).join('');
@@ -102,7 +108,7 @@ function buildTree(m, asmId) {
     return (n.children || []).some(c => find(c, [...trail, id])); };
   find(o.id, []);
   const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}${n.key ? ' · key ' + n.key : ''}">
-      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr${ME?.role === 'admin' ? ' revedit' : ''}" data-asm="${esc(n.id)}" data-rev="${esc(n.rev)}"${ME?.role === 'admin' ? ' title="Double-click to change the revision"' : ''}>${esc(n.rev)}</span></a>`;
+      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr${has('admin.drawings') ? ' revedit' : ''}" data-asm="${esc(n.id)}" data-rev="${esc(n.rev)}"${has('admin.drawings') ? ' title="Double-click to change the revision"' : ''}>${esc(n.rev)}</span></a>`;
   const node = (id, depth, trail) => {
     const n = all.get(id); if (!n || trail.includes(id)) return '';
     const kids = (n.children || []).filter(c => all.has(c) && !trail.includes(c)), key = [...trail, id].join('/');
@@ -112,7 +118,7 @@ function buildTree(m, asmId) {
   };
   const loose = m.assemblies.filter(x => !x.linked);
   return `<div class="thead"><span class="tt">Name</span><span class="tp">Part no.</span><span class="tr">Rev.</span></div>
-    <div class="tgrp prod"><span>Product</span>${isStaff() ? `<button class="btn sm tpdf" data-act="mkpdf" data-m="${m.id}" title="Create the printed spare parts list (PDF) from the current drawings and structure. Choose the pages in Administration › Catalog PDF.">📄 Create catalog PDF</button>` : ''}</div>${node(o.id, 0, [])}
+    <div class="tgrp prod"><span>Product</span>${has('catalog.makepdf') ? `<button class="btn sm tpdf" data-act="mkpdf" data-m="${m.id}" title="Create the printed spare parts list (PDF) from the current drawings and structure. Choose the pages in Administration › Catalog PDF.">📄 Create catalog PDF</button>` : ''}</div>${node(o.id, 0, [])}
     ${loose.length ? `<div class="tgrp" title="Drawings whose number + revision is not referenced by any parts list (BOM)">Not linked drawings</div>${loose.map(x => node(x.id, 0, ['nl'])).join('')}` : ''}`;
 }
 function initTree(host) {
@@ -166,7 +172,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   const mine = CATALOG.filter(m => m.overviewId && (m.overviewId === a.id || (m.assemblyIds || []).includes(a.id)));
   const tree = (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
-  const staff = isStaff(), buy = can('customer', 'sales', 'admin');
+  const staff = isStaff(), buy = has('order.create');
   const sheets = a.sheets || [];
   sheetIdx = Math.min(sheetIdx, Math.max(0, sheets.length - 1));
   const parents = (a.usedIn || []).map(p => `<a href="#/catalog/${p.id}">${esc(p.title)}</a> ›`).join(' ');
@@ -393,7 +399,7 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
 /* ---------------- Part details (modal) ---------------- */
 /* ---------------- Part pictures ---------------- */
 function thumb(i) {
-  const p = i.part || {}, admin = ME?.role === 'admin';
+  const p = i.part || {}, admin = has('admin.parts.edit');
   if (p.image) return `<img class="thumb" src="${p.image}" alt="" data-act="part" data-pn="${esc(i.partNo)}" title="Click for details">`;
   return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Double-click to upload a picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
 }
@@ -413,7 +419,7 @@ function pickPicture(pn, after) {
 }
 
 async function showPart(pn) {
-  const p = await api('/api/parts/' + pn), admin = ME?.role === 'admin';
+  const p = await api('/api/parts/' + pn), admin = has('admin.parts.edit');
   modal(`<div class="mh">${esc(p.partNo)} — ${esc(p.description)}</div><div class="mb">
     <div class="partpic">${p.image ? `<img src="${p.image}" alt="">` : '<div class="ph">⚙<div class="muted small">No picture yet</div></div>'}
       ${admin ? `<div class="noprint"><button type="button" class="btn sm" data-act="picup" data-pn="${esc(p.partNo)}" data-reopen="1" title="Double-click to upload">📷 ${p.image ? 'Replace' : 'Upload'} picture</button>${p.image ? ` <button type="button" class="btn sm" data-act="picdel" data-pn="${esc(p.partNo)}">Remove</button>` : ''}</div>` : ''}</div>
@@ -426,7 +432,7 @@ async function showPart(pn) {
     ${p.revisions?.length ? `<h3 style="margin:18px 0 8px">Revisions</h3><table><tr><th>Rev.</th><th>Where this revision is used</th></tr>${p.revisions.map(r => `<tr><td style="white-space:nowrap">${revCell(r)}</td><td class="small">${r.usedIn.length ? usedLinks(r.usedIn) : '<span class="muted">Not used in any parts list (BOM)</span>'}</td></tr>`).join('')}</table>` : ''}
     <h3 style="margin:18px 0 8px">Where used</h3>
     <table><tr><th>Machine</th><th>Assembly</th><th>Pos.</th></tr>${p.whereUsed.map(w => `<tr class="click" data-go="#/catalog/${w.assemblyId}?pos=${w.pos[0]}"><td>${esc(CATALOG.find(m => m.id === w.machineId)?.name)}</td><td>${esc(w.title)} <span class="muted small">${w.number}</span></td><td>${w.pos.join(', ')}</td></tr>`).join('')}</table>
-  </div><div class="mf"><button class="btn" data-act="close">Close</button>${can('customer', 'sales', 'admin') ? `<button class="btn pri" data-act="add" data-pn="${p.partNo}">🛒 Add to order</button>` : ''}</div>`);
+  </div><div class="mf"><button class="btn" data-act="close">Close</button>${has('order.create') ? `<button class="btn pri" data-act="add" data-pn="${p.partNo}">🛒 Add to order</button>` : ''}</div>`);
 }
 
 /* ---------------- Search ---------------- */
@@ -450,7 +456,7 @@ function searchRows(p) {
   const revs = p.revisions || [], n = Math.max(1, revs.length), rs = n > 1 ? ` rowspan="${n}"` : '';
   const fixed = `<td${rs}><a href="#" data-act="part" data-pn="${p.partNo}"><b>${p.partNo}</b></a>${cpBtn(p.partNo)}</td>`;
   const tail = `<td class="num"${rs}>${money(isStaff() ? p.listPrice : p.yourPrice)}</td>${isStaff() ? `<td class="num"${rs}>${p.stock}</td>` : ''}<td${rs}>${avail(p)}</td>
-      <td${rs}>${can('customer', 'sales', 'admin') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td>`;
+      <td${rs}>${has('order.create') ? `<button class="btn sm pri" data-act="add" data-pn="${p.partNo}">🛒</button>` : ''}</td>`;
   if (!revs.length) return `<tr>${fixed}<td><span class="muted">—</span></td><td>${esc(p.description)}</td><td class="small">${usedLinks(p.whereUsed)}</td>${tail}</tr>`;
   return revs.map((r, k) => `<tr class="${k ? 'revrow' : ''}">${k ? '' : fixed}<td>${revCell(r)}</td>${k ? '' : `<td${rs}>${esc(p.description)}</td>`}
       <td class="small">${r.usedIn.length ? usedLinks(r.usedIn) : '<span class="muted">Not used in any parts list (BOM)</span>'}</td>${k ? '' : tail}</tr>`).join('');
@@ -460,7 +466,7 @@ function searchRows(p) {
 async function viewCart() {
   const cart = getCart(); const pns = Object.keys(cart);
   const parts = await Promise.all(pns.map(pn => api('/api/parts/' + pn).catch(() => null)));
-  const customers = can('sales', 'admin') ? await api('/api/admin/customers') : [];
+  const customers = isStaff() ? await api('/api/admin/customers').catch(() => []) : [];
   const lines = parts.filter(Boolean).map(p => ({ p, qty: cart[p.partNo] }));
   const price = p => isStaff() ? p.listPrice : p.yourPrice;
   const total = lines.reduce((s, l) => s + l.qty * price(l.p), 0);
@@ -472,7 +478,7 @@ async function viewCart() {
     <p class="muted small">${isStaff() ? 'List prices: the customer discount is applied when the order is created.' : 'Prices include your customer discount. Sales will confirm the final price, freight and delivery time in the quotation.'}</p>`
       : '<p class="muted">The order is empty. Find parts in the <a href="#/catalog">catalogue</a>.</p>'}
   </div><div class="card"><h3>Send request</h3><form id="cartform" class="form">
-    ${can('sales', 'admin') ? `<label class="full">Customer<select name="customerId" required><option value="">— choose —</option>${customers.map(c => `<option value="${c.id}">${esc(c.name)} (−${c.discount}%)</option>`).join('')}</select></label>` : ''}
+    ${isStaff() ? `<label class="full">Customer<select name="customerId" required><option value="">— choose —</option>${customers.map(c => `<option value="${c.id}">${esc(c.name)} (−${c.discount}%)</option>`).join('')}</select></label>` : ''}
     <label class="full">Machine / serial no.${myMach.length ? `<select name="machineSerial"><option value="">—</option>${myMach.map(m => `<option>${esc(m.serial)}</option>`).join('')}</select>` : '<input name="machineSerial" placeholder="Optional">'}</label>
     <label class="full">Your reference<input name="reference" placeholder="Purchase order no., breakdown…"></label>
     <label class="full">Comments<textarea name="notes" placeholder="Urgency, delivery address…"></textarea></label>
@@ -504,7 +510,7 @@ function nextStep(o) {
 async function viewOrder(id) {
   const o = await api('/api/orders/' + id);
   const staff = isStaff();
-  const editLines = can('sales', 'admin') && ['request', 'quoted'].includes(o.status);
+  const editLines = has('orders.manage') && ['request', 'quoted'].includes(o.status);
   const idx = FLOW.indexOf(o.status);
   const steps = o.status === 'cancelled' ? '<div class="badge b-bad">Order cancelled</div>' : `<div class="steps">${FLOW.map((s, i) => `<div class="step ${i < idx ? 'done' : i === idx ? 'cur done' : ''}">${ST[s][0]}</div>`).join('')}</div>`;
   const lineNet = l => l.qty * l.unitPrice * (1 - (l.discount || 0) / 100);
@@ -556,14 +562,14 @@ async function viewOrder(id) {
 }
 function actionsFor(o) {
   const note = '<textarea id="anote" placeholder="Note (optional)"></textarea>';
-  const r = ME.role, s = o.status, A = [];
-  if (can('sales', 'admin') && ['request', 'quoted'].includes(s)) A.push(`<p class="small muted">Check quantities, prices and discounts (cost and margin are shown), add freight and send the quotation to the customer.</p>${note}<button class="btn pri wide" data-act="quote">${s === 'quoted' ? 'Update quotation' : 'Send quotation to customer'}</button>`);
-  if (s === 'quoted' && (r === 'customer' || can('sales', 'admin'))) A.push(`${r === 'customer' ? note : ''}<button class="btn ok wide" data-act="accept" style="margin-top:8px">✔ ${r === 'customer' ? 'Accept quotation and confirm order' : 'Accept on behalf of customer'}</button>${r === 'customer' ? '<button class="btn bad wide" data-act="reject" style="margin-top:6px">Reject</button>' : ''}`);
-  if (can('sales', 'admin') && ['request', 'quoted', 'accepted'].includes(s)) A.push('<button class="btn bad wide" data-act="cancel" style="margin-top:6px">Cancel order</button>');
-  if (can('warehouse', 'admin') && s === 'accepted') A.push(`<p class="small muted">Pick list: see the Stock and Location columns.</p>${note}<button class="btn pri wide" data-act="pick">Start picking</button>`);
-  if (can('warehouse', 'admin') && s === 'picking') A.push(`<div class="form"><label>Carrier<select id="carrier"><option>DHL</option><option>GLS</option><option>PostNord</option><option>Customer pick-up</option></select></label><label>Tracking no.<input id="tracking"></label><label class="full">Actual freight cost<input id="fcost" type="number" min="0" value="0"></label></div>${note}<button class="btn pri wide" data-act="ship" style="margin-top:8px">📦 Mark as shipped (deducts stock)</button>`);
-  if (can('accounting', 'admin') && s === 'shipped') A.push(`<p class="small muted">Creates the invoice with ${SETTINGS.vatRate}% VAT, due in ${SETTINGS.paymentDays} days. Cost and margin are recorded.</p>${note}<button class="btn pri wide" data-act="invoice">🧾 Create invoice</button>`);
-  if (can('accounting', 'admin') && s === 'invoiced') A.push(`${note}<button class="btn ok wide" data-act="paid">💰 Record payment received</button>`);
+  const r = ME.isCustomer ? 'customer' : 'staff', s = o.status, A = [];
+  if (has('orders.manage') && ['request', 'quoted'].includes(s)) A.push(`<p class="small muted">Check quantities, prices and discounts (cost and margin are shown), add freight and send the quotation to the customer.</p>${note}<button class="btn pri wide" data-act="quote">${s === 'quoted' ? 'Update quotation' : 'Send quotation to customer'}</button>`);
+  if (s === 'quoted' && (r === 'customer' || has('orders.manage'))) A.push(`${r === 'customer' ? note : ''}<button class="btn ok wide" data-act="accept" style="margin-top:8px">✔ ${r === 'customer' ? 'Accept quotation and confirm order' : 'Accept on behalf of customer'}</button>${r === 'customer' ? '<button class="btn bad wide" data-act="reject" style="margin-top:6px">Reject</button>' : ''}`);
+  if (has('orders.manage') && ['request', 'quoted', 'accepted'].includes(s)) A.push('<button class="btn bad wide" data-act="cancel" style="margin-top:6px">Cancel order</button>');
+  if (has('warehouse') && s === 'accepted') A.push(`<p class="small muted">Pick list: see the Stock and Location columns.</p>${note}<button class="btn pri wide" data-act="pick">Start picking</button>`);
+  if (has('warehouse') && s === 'picking') A.push(`<div class="form"><label>Carrier<select id="carrier"><option>DHL</option><option>GLS</option><option>PostNord</option><option>Customer pick-up</option></select></label><label>Tracking no.<input id="tracking"></label><label class="full">Actual freight cost<input id="fcost" type="number" min="0" value="0"></label></div>${note}<button class="btn pri wide" data-act="ship" style="margin-top:8px">📦 Mark as shipped (deducts stock)</button>`);
+  if (has('accounting') && s === 'shipped') A.push(`<p class="small muted">Creates the invoice with ${SETTINGS.vatRate}% VAT, due in ${SETTINGS.paymentDays} days. Cost and margin are recorded.</p>${note}<button class="btn pri wide" data-act="invoice">🧾 Create invoice</button>`);
+  if (has('accounting') && s === 'invoiced') A.push(`${note}<button class="btn ok wide" data-act="paid">💰 Record payment received</button>`);
   return A.join('');
 }
 
@@ -586,14 +592,14 @@ async function viewAccounting() {
 
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
-  const tabs = [['forside', '🏠 Forside', can('admin')], ['top', '★ Top level', can('admin')], ['bomed', '✏ BOM editor', can('admin')], ['parts', 'Parts and prices', true], ['customers', 'Customers', can('admin', 'sales', 'accounting')], ['users', 'Users', can('admin')], ['dlist', 'Drawing list', true], ['plist', 'Picture list', true], ['cpdf', '📄 Catalog PDF', true], ['drawings', 'Drawings and balloons', can('admin')], ['upload', '⬆ Upload drawings & pictures', can('admin')], ['import', '⬆ Import data', can('admin')], ['revlog', 'Revision log', true], ['trash', '🗑 Deleted', can('admin')], ['export', '⬇ Export (ZIP)', can('admin')]].filter(t => t[2]);
+  const tabs = adminTabs();
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
-  const edit = can('admin');
+  const edit = has('admin.parts.edit');
   const render = q => parts.filter(p => !q || (p.partNo + ' ' + p.description + ' ' + p.location).toLowerCase().includes(q)).map(p => `<tr class="${edit ? 'click' : ''}" data-pn="${p.partNo}"><td><b>${p.partNo}</b></td><td>${esc(p.description)}</td><td class="num">${money(p.cost)}</td><td class="num">${money(p.listPrice)}</td><td class="num">${p.listPrice ? Math.round((p.listPrice - p.cost) / p.listPrice * 100) : 0}%</td><td class="num">${p.stock <= p.minStock ? `<span class="badge ${p.stock ? 'b-warn' : 'b-bad'}">${p.stock}</span>` : p.stock}</td><td class="num">${p.minStock}</td><td>${esc(p.location)}</td><td>${esc(p.supplier)}</td><td class="num">${p.usedIn}</td></tr>`).join('');
   $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><input id="pq" class="grow" placeholder="Filter…"><button class="btn" data-act="pexp">⬇ Export CSV</button>${window.LocalAPI ? '<button class="btn bad" data-act="resetdemo">↺ Reset demo data</button>' : ''}${edit ? '<label class="btn">⬆ Import CSV<input type="file" id="pimp" accept=".csv" hidden></label><button class="btn pri" data-act="pnew">+ New part</button>' : ''}</div>
     <p class="muted small">CSV (separator ; or ,): partNo; description; cost; listPrice; stock; minStock; location; supplier; leadDays — this is how prices and costs are loaded from the ERP or Excel. Prices shown in this demo are fictitious.</p>
@@ -616,7 +622,7 @@ async function adminParts(head) {
 }
 async function adminCustomers(head) {
   const cs = await api('/api/admin/customers');
-  const edit = can('admin', 'sales');
+  const edit = has('admin.customers.edit');
   $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><span class="grow"></span>${edit ? '<button class="btn pri" data-act="cnew">+ New customer</button>' : ''}</div>
     <table><thead><tr><th>ID</th><th>Name</th><th>VAT no.</th><th>Country</th><th>Email</th><th class="num">Discount</th><th>Machines</th></tr></thead><tbody>
     ${cs.map(c => `<tr class="${edit ? 'click' : ''}" data-cid="${c.id}"><td>${c.id}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.vatNo)}</td><td>${esc(c.country)}</td><td>${esc(c.email)}</td><td class="num">${c.discount}%</td><td class="small">${c.machines.map(m => esc(m.machineId + ' · ' + m.serial)).join('<br>')}</td></tr>`).join('')}</tbody></table></div>`;
@@ -630,22 +636,7 @@ async function adminCustomers(head) {
   });
   $('#view').onclick = e => { if (!edit) return; if (e.target.closest('[data-act=cnew]')) form(null); const tr = e.target.closest('tr[data-cid]'); if (tr) form(cs.find(c => c.id === tr.dataset.cid)); };
 }
-async function adminUsers(head) {
-  const [us, cs] = await Promise.all([api('/api/admin/users'), api('/api/admin/customers')]);
-  $('#view').innerHTML = `<div class="card">${head}<div class="toolbar"><span class="grow"></span><button class="btn pri" data-act="unew">+ New user</button></div>
-    <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Customer</th><th>Active</th></tr></thead><tbody>
-    ${us.map(u => `<tr class="click" data-uid="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}</td><td>${ROLE[u.role]}</td><td>${esc(u.customerName || '')}</td><td>${u.active ? '✔' : '✕'}</td></tr>`).join('')}</tbody></table>
-    <p class="muted small">Roles: <b>Customer</b> (finds parts, orders, accepts quotations; never sees cost) · <b>Sales</b> (quotes, sees cost and margin) · <b>Warehouse</b> (picks and ships) · <b>Accounting</b> (invoices, payments, export) · <b>Administrator</b> (everything).</p></div>`;
-  const form = u => modal(`<form><div class="mh">${u ? 'Edit user' : 'New user'}</div><div class="mb form"><input type="hidden" name="id" value="${esc(u?.id)}">
-    <label>Name<input name="name" value="${esc(u?.name)}" required></label><label>Email<input name="email" type="email" value="${esc(u?.email)}" required></label>
-    <label>Role<select name="role">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}" ${u?.role === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-    <label>Customer (if role = Customer)<select name="customerId"><option value="">—</option>${cs.map(c => `<option value="${c.id}" ${u?.customerId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-    <label>${u ? 'New password (leave empty to keep)' : 'Password (min. 10)'}<input name="password" type="password" autocomplete="new-password"></label>
-    <label>Active<select name="active"><option value="true">Yes</option><option value="false" ${u && !u.active ? 'selected' : ''}>No</option></select></label>
-  </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`, async f => { f.active = f.active === 'true'; await api('/api/admin/users', { body: f }); toast('Saved'); adminUsers(head); });
-  $('#view').onclick = e => { if (e.target.closest('[data-act=unew]')) form(null); const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid)); };
-}
-/* drawing picker used by the editors: aligned columns (number · rev · title), product tops first */
+/* adminUsers: see USERS AND ACCOUNT TYPES below *//* drawing picker used by the editors: aligned columns (number · rev · title), product tops first */
 function asmPicker(list, sel, id = 'asel') {
   const nb = '\u00a0', pad = (t, n) => String(t).padEnd(n, nb).replace(/ /g, nb);
   const w = Math.max(10, ...list.map(d => String(d.number).length));
@@ -746,7 +737,7 @@ function newRevision(cur, head) {
 
 /* ---------------- Drawing register: every drawing number + revision, from rev 000 upwards ---------------- */
 async function adminDrawingList(head) {
-  const list = await api('/api/admin/drawings'), admin = can('admin');
+  const list = await api('/api/admin/drawings'), admin = has('admin.drawings');
   const status = d => d.overview ? '<span class="badge b-info" title="Top level of the structure (the machine itself)">top level</span>' : d.linked ? '<span class="badge b-ok">linked</span>' : '<span class="badge b-warn">not linked</span>';
   const render = q => {
     const rows = list.filter(d => !q || `${d.number} ${d.rev} ${d.title} ${d.id}`.toLowerCase().includes(q));
@@ -806,7 +797,7 @@ async function adminDrawingList(head) {
  * deleting asks for an extra confirmation (type the part number + tick the box). */
 async function adminPictureList(head) {
   const parts = (await api('/api/admin/parts')).sort((a, b) => String(a.partNo).localeCompare(String(b.partNo), 'en', { numeric: true }));
-  const admin = can('admin');
+  const admin = has('admin.parts.edit');
   let q = '', show = 'all';
   const rows = () => parts.filter(p => (show === 'all' || (show === 'with') === !!p.image) && (!q || `${p.partNo} ${p.description}`.toLowerCase().includes(q)));
   const render = () => {
@@ -881,7 +872,7 @@ function parseUploadName(fileName) {
 }
 
 async function adminUpload(head) {
-  if (!can('admin')) { $('#view').innerHTML = `<div class="card">${head}<p class="err">Only the administrator can upload files.</p></div>`; return; }
+  if (!has('admin.drawings')) { $('#view').innerHTML = `<div class="card">${head}<p class="err">Only the administrator can upload files.</p></div>`; return; }
   const parts = await api('/api/admin/parts');
   const P = Object.fromEntries(parts.map(p => [p.partNo, p]));
   let rows = [];
@@ -967,7 +958,7 @@ async function adminUpload(head) {
 
 /* ---------------- My account ---------------- */
 async function viewAccount() {
-  $('#view').innerHTML = `<div class="card" style="max-width:520px"><h2>My account</h2><p>${esc(ME.name)} · ${esc(ME.email)} · role <b>${ROLE[ME.role]}</b></p>
+  $('#view').innerHTML = `<div class="card" style="max-width:520px"><h2>My account</h2><p>${esc(ME.name)} · ${esc(ME.email)} · account type <b>${esc(ME.roleName)}</b></p>
     <form id="pwf" class="form"><label class="full">Current password<input name="current" type="password" required autocomplete="current-password"></label><label class="full">New password (min. 10)<input name="next" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn pri">Change password</button></form></div>`;
   $('#pwf').onsubmit = async e => { e.preventDefault(); const r = await api('/api/me/password', { body: Object.fromEntries(new FormData(e.target)) }).catch(er => toast(er.message)); if (r) { toast('Password changed'); e.target.reset(); } };
 }
@@ -1427,7 +1418,7 @@ async function adminCatalogPdf(head) {
   const plan = await catalogPlan(mid), rows = plan.rows;
   let edition = plan.cfg.edition || '';
   const kindName = { cover: 'Cover', toc: 'Contents', dwg: 'Drawing', bom: 'Parts list', back: 'Back cover' };
-  const admin = can('admin');
+  const admin = has('admin.settings');
   const thumbOf = r => r.kind === 'cover' ? plan.cfg.cover : r.kind === 'back' ? plan.cfg.back : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet]?.image : null;
   const cpPageLabel = r => {
     if (!r.on) return '<span class="muted">—</span>';
@@ -1780,12 +1771,12 @@ function productsSorted(all = false) {
   return CATALOG.filter(m => all || !m.hidden).slice().sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
 }
 async function viewForside() {
-  const list = productsSorted(ME?.role === 'admin');
+  const list = productsSorted(has('admin.drawings'));
   $('#view').innerHTML = `<div class="forside">
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
-      ${ME?.role === 'admin' ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
+      ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
     ${list.length ? `<div class="pgrid">${list.map(m => `<a class="pcard${m.hidden ? ' phidden' : ''}" href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}">
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.pdf ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.pdf && has('catalog.pdf') ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
       <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden ? ' <span class="badge b-warn">hidden</span>' : ''}
         ${m.description ? `<p>${esc(m.description)}</p>` : ''}</div></a>`).join('')}</div>`
       : '<div class="card muted">No products yet.</div>'}</div>`;
@@ -1813,7 +1804,7 @@ async function viewProduct(id) {
   $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a></div>
     <div class="card prodone"><div class="pphoto big">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}</div>
       <div>${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<h2>${esc(m.name)}</h2>${m.description ? `<p class="muted">${esc(m.description)}</p>` : ''}
-        ${m.pdf ? '<button class="btn pri" data-pdf1>📄 Open the spare parts book (PDF)</button>' : ''}</div></div></div>`;
+        ${m.pdf && has('catalog.pdf') ? '<button class="btn pri" data-pdf1>📄 Open the spare parts book (PDF)</button>' : ''}</div></div></div>`;
   const b = $('[data-pdf1]'); if (b) b.onclick = () => openPdf(m);
 }
 
@@ -2382,3 +2373,136 @@ function enhancePicker(sel) {
   label();
 }
 new MutationObserver(() => document.querySelectorAll('select.asmpick:not([data-enh])').forEach(enhancePicker)).observe(document.body, { childList: true, subtree: true });
+
+/* =========================================================
+   USERS AND ACCOUNT TYPES
+   ========================================================= */
+/** Administration tabs this account may open (by its rights) */
+function adminTabs() {
+  return [['forside', '🏠 Forside', has('admin.drawings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
+    ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
+    ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
+    ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
+    ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
+    ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
+    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')]].filter(t => t[2]);
+}
+const STATUS = { pending: ['Waiting for approval', 'b-warn'], active: ['Active', 'b-ok'], blocked: ['Blocked', 'b-bad'] };
+const stBadge = s => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;
+
+async function adminUsers(head) {
+  const [us, cs, roles] = await Promise.all([api('/api/admin/users'), api('/api/admin/customers'), api('/api/admin/roles')]);
+  const pend = us.filter(u => u.status === 'pending'), rest = us.filter(u => u.status !== 'pending');
+  if (ME) { ME.pendingCount = pend.length; renderNav(); }
+  const roleName = id => roles.find(r => r.id === id)?.name || '—';
+  $('#view').innerHTML = `<div class="card">${head}
+    <h3 style="margin:6px 0">New account requests ${pend.length ? `<span class="badge b-warn">${pend.length}</span>` : ''}</h3>
+    ${pend.length ? `<table><thead><tr><th>Asked on</th><th>Name</th><th>Company</th><th>E-mail</th><th>Phone</th><th>Message</th><th></th></tr></thead><tbody>
+      ${pend.map(u => `<tr><td class="nowrap">${fdt(u.createdAt)}</td><td><b>${esc(u.name)}</b></td><td>${esc(u.company)}</td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td><td class="small">${esc(u.message)}</td>
+        <td class="nowrap"><button class="btn sm ok" data-approve="${u.id}">✔ Approve…</button> <button class="btn sm bad" data-reject="${u.id}">✕ Reject</button></td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted small">No requests waiting. People ask for an account on the sign-in page (“Request an account”); you approve them here and choose their account type.</p>'}
+    <div class="toolbar" style="margin-top:18px"><h3 style="margin:0">Accounts</h3><input id="uq" placeholder="Filter: name, e-mail, company, type…" style="width:260px"><span class="grow"></span><a class="btn" href="#/admin/roles">🔑 Account types</a> <button class="btn pri" data-act="unew">+ New user</button></div>
+    <table><thead><tr><th>Name</th><th>E-mail</th><th>Account type</th><th>Customer / company</th><th>Status</th></tr></thead><tbody id="ubody"></tbody></table></div>`;
+  const draw = () => { const q = $('#uq').value.toLowerCase().trim(); $('#ubody').innerHTML = rest.filter(u => !q || [u.name, u.email, u.company, u.customerName, roleName(u.role)].join(' ').toLowerCase().includes(q))
+    .map(u => `<tr class="click" data-uid="${u.id}"><td><b>${esc(u.name)}</b>${u.id === ME.id ? ' <span class="muted small">(you)</span>' : ''}</td><td>${esc(u.email)}</td><td>${esc(roleName(u.role))}</td><td>${esc(u.customerName || u.company || '')}</td><td>${stBadge(u.status)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No accounts match</td></tr>'; };
+  $('#uq').oninput = draw; draw();
+  const form = (u, approving) => {
+    modal(`<form><div class="mh">${approving ? 'Approve account request' : u ? 'Edit user' : 'New user'}</div><div class="mb form"><input type="hidden" name="id" value="${esc(u?.id)}">
+      ${approving ? `<p class="full small muted" style="margin:0">${esc(u.name)}${u.company ? ' · ' + esc(u.company) : ''} asked on ${fdt(u.createdAt)}${u.message ? `: “${esc(u.message)}”` : ''}</p>` : ''}
+      <label>Name<input name="name" value="${esc(u?.name)}" required></label><label>E-mail<input name="email" type="email" value="${esc(u?.email)}" required></label>
+      <label>Company<input name="company" value="${esc(u?.company)}"></label><label>Phone<input name="phone" value="${esc(u?.phone)}"></label>
+      <label>Account type<select name="role" id="urole" required><option value="">— choose —</option>${roles.map(r => `<option value="${r.id}" ${u?.role === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <label id="ucustl">Customer (prices, discount and orders of this customer)<select name="customerId"><option value="">— choose —</option>${cs.map(c => `<option value="${c.id}" ${u?.customerId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label>Status<select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(approving ? 'active' : u?.status || 'active') === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
+      ${approving ? '' : `<label>${u ? 'New password (leave empty to keep)' : 'Password (min. 10)'}<input name="password" type="password" autocomplete="new-password" ${u ? '' : 'required minlength="10"'}></label>`}
+      <div class="full small muted" id="urights"></div>
+    </div><div class="mf">${u && !approving && u.id !== ME.id ? '<button type="button" class="btn bad" data-udel style="margin-right:auto">Delete account</button>' : ''}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">${approving ? '✔ Approve' : 'Save'}</button></div></form>`,
+    async f => { await api('/api/admin/users', { body: f }); toast(approving ? `Approved: ${f.name} can sign in now` : 'Saved'); adminUsers(head); });
+    const sync = () => { const r = roles.find(x => x.id === $('#urole').value); $('#ucustl').style.display = r?.isCustomer ? '' : 'none';
+      $('#urights').innerHTML = r ? `<b>${esc(r.name)}</b> may: ${r.locked || r.rights.includes('*') ? 'everything' : r.rights.map(id => esc(rightLabel(id))).join(' · ') || 'nothing yet'}` : ''; };
+    $('#urole').onchange = sync; sync();
+    const del = $('[data-udel]'); if (del) del.onclick = async () => { if (!confirm(`Delete the account of ${u.name} (${u.email})?`)) return; try { await api(`/api/admin/users/${u.id}/delete`, { body: {} }); $('#modal').close(); toast('Account deleted'); adminUsers(head); } catch (er) { toast(er.message); } };
+  };
+  $('#view').onclick = async e => {
+    if (e.target.closest('[data-act=unew]')) return form(null);
+    const ap = e.target.closest('[data-approve]'); if (ap) return form(us.find(u => u.id === ap.dataset.approve), true);
+    const rj = e.target.closest('[data-reject]');
+    if (rj) { const u = us.find(x => x.id === rj.dataset.reject); if (!confirm(`Reject the request of ${u.name} (${u.email})? The request is deleted.`)) return; try { await api(`/api/admin/users/${u.id}/delete`, { body: {} }); toast('Request rejected'); adminUsers(head); } catch (er) { toast(er.message); } return; }
+    const tr = e.target.closest('tr[data-uid]'); if (tr) form(us.find(u => u.id === tr.dataset.uid));
+  };
+}
+const rightLabel = id => window.Rights.RIGHTS.flatMap(g => g[1]).find(r => r[0] === id)?.[1] || id;
+
+async function adminRoles(head) {
+  let roles = await api('/api/admin/roles');
+  const render = () => {
+    $('#view').innerHTML = `<div class="card">${head}
+      <div class="toolbar"><p class="muted small" style="margin:0">Each account type has a list of what its people may see and do. Order them with ↑ ↓; a type can be deleted when nobody has it.</p><span class="grow"></span><button class="btn pri" data-rnew>+ New account type</button></div>
+      <div class="rolelist">${roles.map((r, i) => {
+        const all = r.locked || r.rights.includes('*');
+        return `<div class="rolecard" data-rid="${r.id}">
+          <div class="rolehead"><span class="roleord"><button class="btn sm" data-rmv="-1" ${i === 0 ? 'disabled' : ''} title="Move up">↑</button><button class="btn sm" data-rmv="1" ${i === roles.length - 1 ? 'disabled' : ''} title="Move down">↓</button></span>
+            <b class="rolename">${esc(r.name)}</b>${r.isCustomer ? ' <span class="badge b-info">linked to a customer</span>' : ''}${r.locked ? ' <span class="badge b-gray">always everything</span>' : ''}
+            <span class="grow"></span><button class="btn sm" data-redit>✏ ${r.locked ? 'Rename' : 'Edit rights'}</button>${r.locked ? '' : ` <button class="btn sm bad" data-rdel ${r.members.length ? `disabled title="${r.members.length} account(s) have this type"` : ''}>🗑 Delete</button>`}</div>
+          <div class="rolerights small">${all ? '<span class="rr on">✔ everything</span>' : window.Rights.RIGHTS.map(([g, list]) => `<span class="rg">${esc(g)}:</span> ${list.map(([id, l]) => `<span class="rr ${r.rights.includes(id) ? 'on' : 'off'}">${r.rights.includes(id) ? '✔' : '✕'} ${esc(l)}</span>`).join(' ')}`).join('<br>')}</div>
+          <div class="rolemembers small"><b>${r.members.length ? `${r.members.length} ${r.members.length === 1 ? 'person' : 'people'} now:` : 'Nobody has this type now.'}</b> ${r.members.map(m => `<span class="rm ${m.status}" title="${esc(m.email)} · ${STATUS[m.status]?.[0] || ''}">${esc(m.name)}${m.customerName ? ` <i>(${esc(m.customerName)})</i>` : ''}${m.status !== 'active' ? ` · ${STATUS[m.status]?.[0] || m.status}` : ''}</span>`).join('')}</div>
+        </div>`; }).join('')}</div></div>`;
+  };
+  const form = r => {
+    const all = r?.locked;
+    modal(`<form><div class="mh">${r ? (all ? 'Rename account type' : `Account type: ${esc(r.name)}`) : 'New account type'}</div><div class="mb rolef">
+      <label class="full">Name<input name="name" value="${esc(r?.name)}" required maxlength="60" placeholder="e.g. Dealer, Service technician"></label>
+      ${all ? '<p class="muted small">The Administrator type always has every right, so you can never lock yourself out.</p>' : `
+      <label class="chk"><input type="checkbox" name="isCustomer" ${r?.isCustomer ? 'checked' : ''}> <span>Accounts of this type belong to a <b>customer</b> (they see that customer’s prices and discount, and only its orders)</span></label>
+      <div class="rightsform">${window.Rights.RIGHTS.map(([g, list]) => `<fieldset><legend>${esc(g)} <a href="#" class="small" data-rall>all</a> · <a href="#" class="small" data-rnone>none</a></legend>${list.map(([id, l]) => `<label class="chk"><input type="checkbox" name="r:${id}" ${r?.rights.includes(id) ? 'checked' : ''}> <span>${esc(l)}</span></label>`).join('')}</fieldset>`).join('')}</div>`}
+    </div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`,
+    async f => { roles = await api('/api/admin/roles', { body: { id: r?.id, name: f.name, isCustomer: !!f.isCustomer, rights: Object.keys(f).filter(k => k.startsWith('r:')).map(k => k.slice(2)) } }); toast('Saved'); await refreshMe(); render(); });
+    $('#modal-body').onclick = e => { const a = e.target.closest('[data-rall],[data-rnone]'); if (!a) return; e.preventDefault(); a.closest('fieldset').querySelectorAll('input').forEach(i => { i.checked = a.hasAttribute('data-rall'); }); };
+  };
+  render();
+  $('#view').onclick = async e => {
+    if (e.target.closest('[data-rnew]')) return form(null);
+    const card = e.target.closest('[data-rid]'); if (!card) return;
+    const r = roles.find(x => x.id === card.dataset.rid);
+    try {
+      if (e.target.closest('[data-redit]')) return form(r);
+      if (e.target.closest('[data-rdel]')) { if (!confirm(`Delete the account type “${r.name}”?`)) return; roles = await api(`/api/admin/roles/${r.id}/delete`, { body: {} }); toast('Deleted'); return render(); }
+      const mv = e.target.closest('[data-rmv]');
+      if (mv) { const ids = roles.map(x => x.id), i = ids.indexOf(r.id), j = i + +mv.dataset.rmv; [ids[i], ids[j]] = [ids[j], ids[i]]; roles = await api('/api/admin/roles/order', { body: { ids } }); render(); }
+    } catch (er) { toast(er.message); }
+  };
+}
+/** my own rights may have changed (I edited my own account type) */
+async function refreshMe() { try { const r = await api('/api/me'); ME = { ...r.user, pendingCount: ME?.pendingCount }; renderNav(); } catch { } }
+
+/* ---------- "Request an account" (sign-in page) ---------- */
+function showSignup() {
+  const card = $('#login-form'); card.classList.add('hidden');
+  let f = $('#signup-form');
+  if (!f) {
+    card.insertAdjacentHTML('afterend', `<form id="signup-form" class="login-card"><div class="logo">⚙️</div><h1>Request an account</h1>
+      <p class="muted small">Fill in the form. The administrator checks your request and chooses what your account can see; you can sign in when it is approved.</p>
+      <label>Name<input name="name" required maxlength="120" autocomplete="name"></label>
+      <label>Company<input name="company" maxlength="120" autocomplete="organization"></label>
+      <label>E-mail<input name="email" type="email" required maxlength="120" autocomplete="email"></label>
+      <label>Phone<input name="phone" maxlength="40" autocomplete="tel"></label>
+      <label>Message (optional)<textarea name="message" maxlength="1000" rows="2" placeholder="e.g. customer number, which machines you have"></textarea></label>
+      <label>Password (min. 10 characters)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+      <label>Repeat the password<input name="password2" type="password" required minlength="10" autocomplete="new-password"></label>
+      <div id="signup-err" class="err"></div>
+      <button class="btn pri wide">Send request</button>
+      <p class="small center" style="margin:12px 0 0"><a href="#" id="signin-link">Back to sign in</a></p></form>`);
+    f = $('#signup-form');
+    $('#signin-link').onclick = e => { e.preventDefault(); f.classList.add('hidden'); card.classList.remove('hidden'); };
+    f.onsubmit = async e => {
+      e.preventDefault(); const d = Object.fromEntries(new FormData(f));
+      if (d.password !== d.password2) { $('#signup-err').textContent = 'The two passwords are not the same'; return; }
+      try {
+        await api('/api/signup', { body: d });
+        f.innerHTML = `<div class="logo">✉️</div><h1>Request sent</h1><p>Thank you, ${esc(d.name)}. The administrator will check your request. You can sign in with <b>${esc(d.email)}</b> when your account is approved.</p><p class="small center"><a href="#" id="signin-link2">Back to sign in</a></p>`;
+        $('#signin-link2').onclick = ev => { ev.preventDefault(); f.remove(); card.classList.remove('hidden'); };
+      } catch (er) { $('#signup-err').textContent = er.message; }
+    };
+  }
+  f.classList.remove('hidden');
+}

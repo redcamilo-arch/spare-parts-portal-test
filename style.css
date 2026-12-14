@@ -380,3 +380,15 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .apk-opt.cur{font-weight:700}
 .apk-opt.hi,.apk-opt:hover{background:#1f6fd6;color:#fff}
 .apk-none{padding:8px}
+.rolelist{display:grid;gap:10px;margin-top:10px}
+.rolecard{border:1px solid var(--line,#dde);border-radius:8px;padding:10px 12px;background:#fff}
+.rolehead{display:flex;align-items:center;gap:8px}.rolename{font-size:15px}.roleord{display:inline-flex;gap:2px}
+.rolerights{margin:8px 0 6px;line-height:1.9}.rg{font-weight:700;color:#445;margin-right:2px}
+.rr{display:inline-block;padding:0 7px;border-radius:10px;margin:0 2px;white-space:nowrap}.rr.on{background:#e3f4e8;color:#1d6b35}.rr.off{background:#f2f2f4;color:#99a;text-decoration:line-through}
+.rolemembers{border-top:1px dashed #dde;padding-top:6px}.rm{display:inline-block;background:#eef3fb;border-radius:10px;padding:1px 8px;margin:2px 3px}.rm.pending{background:#fff4dc}.rm.blocked{background:#fde8e8;text-decoration:line-through}
+.rightsform{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-top:10px}
+.rightsform fieldset{border:1px solid #dde;border-radius:6px;padding:6px 10px}.rightsform legend{font-weight:700;padding:0 4px}
+label.chk{display:flex;gap:7px;align-items:flex-start;font-weight:normal;margin:4px 0}label.chk input{margin-top:3px}
+#signup-form textarea{width:100%;box-sizing:border-box;font:inherit}
+.center{text-align:center}
+.rolef label.full{display:grid;gap:4px;font-weight:600}.rolef label.full input{width:100%;box-sizing:border-box}

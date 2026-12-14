@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="robots" content="noindex, nofollow">
-<meta name="app-version" content="v1.28.1">
+<meta name="app-version" content="v1.29.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>Spare Parts Portal</title>
-<link rel="stylesheet" href="style.css?v=1.28.1">
+<link rel="stylesheet" href="style.css?v=1.29.0">
 </head>
 <body>
-<div id="ver" title="Drawing lists (Drawings and balloons, BOM editor, Top level) now have a filter box: type part of the drawing number, the title or the product name (e.g. K45) and pick with the mouse or the arrow keys + Enter.">v1.28.1 · 2026-12-14</div>
+<div id="ver" title="Accounts and account types: 'Request an account' on the sign-in page (server version) — the account waits until an administrator approves it and chooses its account type. Administration  Users shows the requests (Approve / Reject) and every account with status Active / Blocked. New Administration  Account types: create, rename, order (up/down) and delete types; tick per type what it may see and do (prices, costs, stock, original PDFs, Save as PDF, photo tool, orders, warehouse, accounting, each administration area); shows the people that have each type now. Every screen, button and server answer now follows these rights. Supabase setup script updated (accounts waiting for approval, account types, private file storage).">v1.29.0 · 2026-12-14</div>
 <div id="login" class="hidden">
   <form id="login-form" class="login-card">
     <div class="logo">⚙️</div>
@@ -34,9 +34,10 @@
 </div>
 <dialog id="modal"><div id="modal-body"></div></dialog>
 <div id="toast"></div>
-<script src="bom-import.js?v=1.28.1"></script>
-<script src="trash.js?v=1.28.1"></script>
-<script src="backend.js?v=1.28.1"></script>
-<script src="app.js?v=1.28.1"></script>
+<script src="rights.js?v=1.29.0"></script>
+<script src="bom-import.js?v=1.29.0"></script>
+<script src="trash.js?v=1.29.0"></script>
+<script src="backend.js?v=1.29.0"></script>
+<script src="app.js?v=1.29.0"></script>
 </body>
 </html>
