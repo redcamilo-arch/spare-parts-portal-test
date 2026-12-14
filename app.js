@@ -1822,7 +1822,7 @@ async function adminForside(head) {
     <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>
     <div class="fedit">${list.map(m => `<form class="fcard" data-m="${esc(m.id)}">
       <div class="fphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}
-        <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}</div>
+        <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}${productPhoto(m) ? '<button type="button" class="btn sm" data-phdl title="Save this picture on your computer">⬇ Download</button>' : ''}</div>
         ${!m.photo && m.overview?.image ? '<div class="small muted">Showing the top-level part picture until a photo is added</div>' : ''}</div>
       <div class="ffields">
         <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
@@ -1844,6 +1844,11 @@ async function adminForside(head) {
       try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden') } }); reload('Saved'); } catch (er) { toast(er.message); } };
     $('[data-photo]', f).onchange = async e => { const file = e.target.files[0]; if (!file) return;
       try { await api('/api/admin/machines/' + id, { body: { photo: await fileToJpeg(file) } }); reload('Photo saved'); } catch (er) { toast(er.message); } };
+    const dl = $('[data-phdl]', f); if (dl) dl.onclick = async () => { const m = list.find(x => x.id === id), url = productPhoto(m);
+      try { let href = url; if (!/^(data|blob):/.test(url)) { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error(); href = URL.createObjectURL(await r.blob()); }
+        const ext = (String(url).match(/^data:image\/(\w+)/)?.[1] || String(url).match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1] || 'jpg').replace('jpeg', 'jpg');
+        const a = document.createElement('a'); a.href = href; a.download = (m.name || id).replace(/[^\w.-]+/g, '_') + '.' + ext; document.body.appendChild(a); a.click(); a.remove();
+        if (href !== url) setTimeout(() => URL.revokeObjectURL(href), 4000); toast('Downloaded: ' + a.download); } catch { toast('Could not read the picture'); } };
     const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await api('/api/admin/machines/' + id, { body: { photo: null } }); reload('Photo removed'); };
   });
 }
