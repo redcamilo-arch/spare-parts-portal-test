@@ -61,7 +61,7 @@ async function boot() {
   $('#company').textContent = SETTINGS.company; $('#uname').textContent = `${ME.name}${ME.customerName ? ' · ' + ME.customerName : ''}`;
   CATALOG = await api('/api/catalog');
   $('#scanbtn').hidden = !has('tools.photosearch');
-  renderNav(); route();
+  renderNav(); route(); newerBar();
   if (has('admin.users')) api('/api/admin/users').then(us => { ME.pendingCount = us.filter(u => u.status === 'pending').length; renderNav(); }).catch(() => { });
 }
 
@@ -2255,35 +2255,52 @@ const dataUrlBytes = u => { const m = String(u).match(/^data:([\w/+.-]+);base64,
 const extOf = mime => ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' })[mime] || 'bin';
 const safeName = s => String(s).replace(/[^\w.-]+/g, '_').slice(0, 80);
 
-/* Administration › Publish — the original is on this computer; choose what the web page gets */
+/* Administration › Publish (online version) — send this browser's data to everybody, from any computer */
+async function loadPublished() {
+  if (!confirm('Load the published data? Changes in this browser that were not published are lost, also costs or customers that were left out of the publication.')) return;
+  try { await api('/api/admin/publish/load', { body: {} }); toast('Published data loaded'); $('#newbar')?.remove(); await boot(); } catch (er) { toast(er.message); }
+}
+function newerBar() {
+  $('#newbar')?.remove(); const st = window.LocalAPI?.state(); if (!st || !ME || !(st.newer || st.problem)) return;
+  if (st.newer && !has('admin.publish')) return;
+  $('#view').insertAdjacentHTML('beforebegin', `<div id="newbar">${st.newer ? `Newer data was published on <b>${fdt(st.newer.at)}</b>. This browser has its own changes, so it was not replaced. <button class="btn sm" data-ld>Load published data</button>` : esc(st.problem)} <button class="btn sm" data-x>${st.newer ? 'Keep mine' : 'Close'}</button></div>`);
+  $('#newbar').onclick = e => { if (e.target.closest('[data-x]')) $('#newbar').remove(); else if (e.target.closest('[data-ld]')) loadPublished(); };
+}
 async function adminPublish(head) {
-  const d = await api('/api/admin/publish'), skip = new Set(d.options.skip);
+  const d = await api('/api/admin/publish'), skip = new Set(d.options.skip), miss = new Set(d.missing);
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">The original stays on this computer. Only what you tick is copied, encrypted and sent to the <b>TEST</b> page; the LIVE page is not changed. Everyone with the access password can read what you publish.</p>
-    <p class="small">This computer: <b>${esc(d.computer)}</b> — ${d.buildOnly ? '<span class="badge b-bad">Building only, publishing is blocked here</span>' : '<span class="badge b-ok">Can publish</span>'}</p>
-    <p class="small">${d.last ? `Last published: <b>${fdt(d.last.at)}</b> by ${esc(d.last.by)} — ${esc(d.last.note)}` : 'Not published from this page yet.'}</p>
-    <form id="pubf"><div class="grid2"><div><h3>What to include</h3><div class="expopts">${d.choices.map(([id, l, h]) => `<label><input type="checkbox" name="${id}" ${d.options[id] ? 'checked' : ''}><span><b>${esc(l)}</b><br><span class="muted small">${esc(h)}</span></span></label>`).join('')}</div></div>
+    <p class="muted small">Sends the data of <b>this browser</b> to everybody who opens this page. It is encrypted first; everyone with the access password can read what you publish.</p>
+    <p class="small">${d.last ? `Last published: <b>${fdt(d.last.at)}</b> (${d.last.mb} MB)` : 'Nothing has been published yet.'} ${d.newer ? '<span class="badge b-warn">Not loaded in this browser</span> <button type="button" class="btn sm" id="pubload">Load published data</button>' : d.dirty ? '<span class="badge b-warn">This browser has unpublished changes</span>' : d.last ? '<span class="badge b-ok">This browser is up to date</span>' : ''}</p>
+    <form id="pubf"><div class="grid2"><div><h3>What to include</h3><div class="expopts">${d.choices.map(([id, l, h]) => `<label><input type="checkbox" name="${id}" ${d.options[id] ? 'checked' : ''} ${miss.has(id) ? 'disabled' : ''}><span><b>${esc(l)}</b><br><span class="muted small">${miss.has(id) ? 'Not in this browser: it was left out of the published data.' : esc(h)}</span></span></label>`).join('')}</div></div>
       <div><h3>Products</h3><p class="small"><a href="#" data-all="1">All</a> · <a href="#" data-all="0">None</a></p><div class="expopts pubprod">${d.products.map(p => `<label><input type="checkbox" data-prod="${esc(p.id)}" ${skip.has(p.id) ? '' : 'checked'}><span>${esc(p.name)} <span class="muted small">${esc(p.series)}</span></span></label>`).join('')}</div></div></div>
-      <h3>This will go online</h3><p id="pubsum" class="small">…</p>
-      <label>Note <input name="note" maxlength="200" placeholder="What is new? (optional)" style="width:min(420px,100%)"></label>
-      <p class="muted small">Publishing replaces the online data, including changes people made on the page in their own browser. Unticking something removes it from the page, but earlier encrypted versions stay in the page's history.</p>
-      <div class="row"><button class="btn pri" id="pubgo" ${d.connected && !d.busy ? '' : 'disabled'}>☁ Publish to TEST</button><span id="pubmsg" class="small">${d.connected ? (d.busy ? 'A publication is running…' : '') : (d.buildOnly ? 'Publish from the work computer.' : 'This computer is not connected to the web page yet.')}</span></div></form></div>`;
-  const f = $('#pubf'); let n = 0, sum = null;
-  const opts = () => ({ ...Object.fromEntries(d.choices.map(([id]) => [id, f.elements[id].checked])), skip: $$('[data-prod]').filter(x => !x.checked).map(x => x.dataset.prod) });
+      <h3>This will be published</h3><p id="pubsum" class="small">…</p>
+      <div class="row"><label>Note <input name="note" maxlength="200" placeholder="What is new? (optional)"></label></div>
+      <div id="publog" class="row ${d.who ? 'hidden' : ''}"><label>E-mail <input type="email" name="email" autocomplete="username"></label><label>Password <input type="password" name="password" autocomplete="current-password"></label><span class="muted small">Your personal publishing account, not the access password.</span></div>
+      <div class="row"><button class="btn pri" id="pubgo">☁ Publish</button><span id="pubmsg" class="small">${d.who ? 'Signed in as ' + esc(d.who) : ''}</span></div></form></div>`;
+  const f = $('#pubf'), el = f.elements, msg = t => { if (f.isConnected) $('#pubmsg').textContent = t; }; let n = 0, sum = null;
+  if ($('#pubload')) $('#pubload').onclick = loadPublished;
+  const opts = () => ({ ...Object.fromEntries(d.choices.map(([id]) => [id, el[id].checked])), skip: $$('[data-prod]').filter(x => !x.checked).map(x => x.dataset.prod) });
   const preview = async () => {
-    if (!f.elements.customers.checked) f.elements.orders.checked = false;
-    f.elements.orders.disabled = !f.elements.customers.checked;
+    if (!el.customers.checked) el.orders.checked = false;
+    el.orders.disabled = miss.has('orders') || !el.customers.checked;
     const k = ++n, s = await api('/api/admin/publish/preview', { body: { options: opts() } }).catch(er => { toast(er.message); }); if (k !== n || !s || !f.isConnected) return; sum = s;
-    const no = d.choices.filter(([id]) => !f.elements[id].checked).map(c => c[1].toLowerCase());
-    $('#pubsum').innerHTML = `<b>${s.products}</b> products · <b>${s.drawings}</b> drawing pages · <b>${s.assemblies}</b> parts lists · <b>${s.parts}</b> parts · <b>${s.pictures}</b> pictures · <b>${s.customers}</b> customers · <b>${s.orders}</b> orders · <b>${s.accounts}</b> accounts<br><span class="muted">Stays on this computer: ${esc(no.join(', ') || 'nothing')}</span>`;
+    const no = d.choices.filter(([id]) => !el[id].checked).map(c => c[1].toLowerCase());
+    $('#pubsum').innerHTML = `<b>${s.products}</b> products · <b>${s.drawings}</b> drawing pages · <b>${s.assemblies}</b> parts lists · <b>${s.parts}</b> parts · <b>${s.pictures}</b> pictures · <b>${s.customers}</b> customers · <b>${s.orders}</b> orders · <b>${s.accounts}</b> accounts<br><span class="muted">Left out: ${esc(no.join(', ') || 'nothing')}</span>`;
   };
-  f.onchange = e => { if (e.target.name !== 'note') preview(); };
+  f.onchange = e => { if (!['note', 'email', 'password'].includes(e.target.name)) preview(); };
   f.onclick = e => { const a = e.target.closest('[data-all]'); if (!a) return; e.preventDefault(); $$('[data-prod]').forEach(x => { x.checked = a.dataset.all === '1'; }); preview(); };
   f.onsubmit = async e => { e.preventDefault(); if (!sum) return;
-    if (!confirm(`Publish ${sum.products} products, ${sum.customers} customers and ${sum.orders} orders to the TEST page?`)) return;
-    const btn = $('#pubgo'), body = { options: opts(), note: f.elements.note.value }; btn.disabled = true; $('#pubmsg').textContent = 'Saving a backup, encrypting and sending… keep this page open.';
-    try { await api('/api/admin/publish/run', { body }); toast('Published — online in 1–2 minutes'); if (f.isConnected) adminPublish(head); }
-    catch (er) { if (f.isConnected) { btn.disabled = false; $('#pubmsg').textContent = er.message; } else toast(er.message); } };
+    const btn = $('#pubgo'), needLogin = !$('#publog').classList.contains('hidden'); btn.disabled = true;
+    try {
+      if (needLogin) { msg('Signing in…'); const r = await api('/api/admin/publish/login', { body: { email: el.email.value, password: el.password.value } }); el.password.value = ''; $('#publog').classList.add('hidden'); msg('Signed in as ' + r.who); }
+      if (!confirm(`Publish ${sum.products} products, ${sum.pictures} pictures, ${sum.customers} customers and ${sum.orders} orders for everybody?`)) return;
+      msg('Encrypting and sending… keep this page open.');
+      const body = { options: opts(), note: el.note.value };
+      try { await api('/api/admin/publish/run', { body }); }
+      catch (er) { if (!er.newerAt) throw er; if (!confirm(`Newer data was published on ${fdt(er.newerAt)} and it is not in this browser. Replace it with the data of this browser?`)) { msg('Not published'); return; } await api('/api/admin/publish/run', { body: { ...body, replace: er.newerAt } }); }
+      toast('Published'); $('#newbar')?.remove(); if (f.isConnected) adminPublish(head);
+    } catch (er) { if (er.status === 440 && f.isConnected) $('#publog').classList.remove('hidden'); msg(er.message); }
+    finally { btn.disabled = false; } };
   preview();
 }
 async function adminExport(head) {
@@ -2414,7 +2431,7 @@ function adminTabs() {
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
     ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
-    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !window.LocalAPI]].filter(t => t[2]);
+    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI]].filter(t => t[2]);
 }
 const STATUS = { pending: ['Waiting for approval', 'b-warn'], active: ['Active', 'b-ok'], blocked: ['Blocked', 'b-bad'] };
 const stBadge = s => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;

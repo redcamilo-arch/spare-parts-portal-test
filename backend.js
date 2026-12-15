@@ -61,25 +61,101 @@ window.STATIC_SITE = true;
       BLOBS[p] = new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }); IMAGES[p] = URL.createObjectURL(BLOBS[p]);
     }
     fresh = bundle.db;
-    let saved = localStorage.getItem(DB_KEY);
-    // published from the original: every new publication replaces what this browser had saved
-    if (saved && fresh.published) { let at = null; try { at = JSON.parse(saved).published?.at; } catch {} if (at !== fresh.published.at) { localStorage.removeItem(DB_KEY); saved = null; } }
-    db = saved ? JSON.parse(saved) : structuredClone(fresh);
+    // data of this browser (IndexedDB: room for many photos; older browsers' data is moved over from localStorage once)
+    let rec = await idb('get').catch(() => null); const old = localStorage.getItem(DB_KEY);
+    if (!rec && old) rec = { db: JSON.parse(old), dirty: true };
+    STATE = { dirty: !!rec?.dirty, keep: !!rec?.keep, cloudAt: rec?.cloudAt || null, options: rec?.options || null, newer: null, problem: '' };
+    const info = await cloudInfo();
+    let adopted = null;
+    if (info && info.at !== STATE.cloudAt) {
+      if (rec && (STATE.dirty || STATE.keep)) STATE.newer = info;        // never throw away unpublished work: ask
+      else try { adopted = await cloudLoad(info); } catch (e) { console.warn(e); STATE.problem = 'The published data could not be loaded'; }
+    }
+    const saved = !!adopted || !!rec;
+    db = adopted || rec?.db || structuredClone(fresh);
+    if (adopted) STATE.cloudAt = info.at;
     // a new version keeps the data entered in this browser (only "Reset demo data" goes back to the original)
     if (saved && db.builtAt !== fresh.builtAt) db.builtAt = fresh.builtAt;   // (no extra copy: browser storage is small)
     for (const k of Object.keys(localStorage)) if (k.startsWith(DB_KEY + '-before-')) localStorage.removeItem(k);
     for (const k of ['machines', 'assemblies', 'parts', 'customers', 'users', 'orders']) if (!db[k]) db[k] = structuredClone(fresh[k]);
     // products, drawings and parts added to the base data since this browser saved its data
-    const merged = saved ? window.BomImport.mergeBase(db, fresh) : false;
+    const merged = saved && !db.published ? window.BomImport.mergeBase(db, fresh) : false;
     // permanent keys: same drawing as in the base data → same key; others get a new one, stored at once
     const baseKey = new Map(fresh.assemblies.filter(a => a.key).map(a => [a.id, a.key])), used = new Set(db.assemblies.map(a => a.key).filter(Boolean));
     const missing = db.assemblies.filter(a => !a.key);
     for (const a of missing) { const k = baseKey.get(a.id); if (k && !used.has(k)) { a.key = k; used.add(k); } }
     window.BomImport.linkAll(db.assemblies);
     const roles = window.Rights.ensureRoles(db);
-    if ((missing.length || merged || roles) && saved) save();
+    if ((missing.length || merged || roles || adopted || old) && saved) { await persist(); localStorage.removeItem(DB_KEY); }
   }
-  const save = () => { try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) { console.warn('Could not save demo data', e); } };
+  /* ---------- this browser's storage ---------- */
+  let STATE = {};
+  const openDb = () => new Promise((ok, ko) => { const r = indexedDB.open('spare-parts-portal', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+  let idbP = null;
+  async function idb(op, val) {
+    const d = await (idbP ||= openDb());
+    return new Promise((ok, ko) => { const t = d.transaction('kv', op === 'get' ? 'readonly' : 'readwrite'), s = t.objectStore('kv'), r = op === 'get' ? s.get(DB_KEY) : s.put(val, DB_KEY); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => ko(t.error || r.error); });
+  }
+  const persist = () => idb('put', { db, dirty: STATE.dirty, keep: STATE.keep, cloudAt: STATE.cloudAt, options: STATE.options })
+    .catch(e => { console.warn(e); alert('This browser could not save the last change (storage full?). Publish or export now so nothing is lost.'); });
+  const EDIT = ['admin.drawings', 'admin.parts.edit', 'admin.customers.edit', 'admin.settings', 'admin.users'];
+  const save = () => { const u = me(); if (u && EDIT.some(r => has(u, r))) STATE.dirty = true; persist(); };
+
+  /* ---------- published data: encrypted with the same key as the site, stored in the online database's file storage ----------
+     current.json = which file is the newest (no names, no content); data-*.enc = the encrypted data. Writing needs a personal account. */
+  const CLOUD = 'https://atzbyhairckmjbeisgrs.supabase.co', PUBKEY = 'sb_publishable_3wazXAWIzjLGejHhOp1PhA__3Ogcz9f', BUCKET = 'online';
+  let token = null, who = '';
+  const pubUrl = f => `${CLOUD}/storage/v1/object/public/${BUCKET}/${SITE_ID}/${f}`;
+  async function cloudInfo() {
+    try { const r = await fetch(pubUrl('current.json') + '?t=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout(8000) }); if (!r.ok) return null; const j = await r.json(); return /^data-[\w-]+\.enc$/.test(j.file) ? j : null; } catch { return null; }
+  }
+  async function cloudLoad(info) {
+    const r = await fetch(pubUrl(info.file)); if (!r.ok) throw err(502, 'The published data could not be downloaded');
+    return (await decryptBundle(new Uint8Array(await r.arrayBuffer()), KEY)).db;
+  }
+  async function cloud(path, { method = 'POST', body, headers = {} } = {}) {
+    let r; try { r = await fetch(CLOUD + path, { method, body, headers: { apikey: PUBKEY, ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers } }); } catch { throw err(502, 'No connection to the online storage'); }
+    const j = await r.json().catch(() => null);
+    if (!r.ok) { const m = j?.error_description || j?.msg || j?.message || j?.error || 'Error ' + r.status; if (token && /jwt|expired/i.test(m)) { token = null; throw err(440, 'Your publishing sign-in has expired — sign in again'); } throw err(400, String(m)); }
+    return j;
+  }
+  async function encryptDb(x) {
+    const gz = await new Response(new Blob([JSON.stringify({ db: x })]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    const k = await crypto.subtle.importKey('raw', await crypto.subtle.exportKey('raw', KEY), 'AES-GCM', false, ['encrypt']), iv = crypto.getRandomValues(new Uint8Array(12));
+    return new Blob([new Uint8Array(16), iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, gz)]);
+  }
+  async function publishApi(p, b, u) {
+    need(u, 'admin.publish'); const F = window.PublishFilter;
+    if (p === '/api/admin/publish') { const info = await cloudInfo(); STATE.newer = info && info.at !== STATE.cloudAt ? info : null;
+      const got = db.published?.options; return { choices: F.OPTIONS, options: F.cleanOptions(db, STATE.options || {}), missing: got ? F.OPTIONS.filter(o => got[o[0]] === false).map(o => o[0]) : [], last: info && { at: info.at, mb: info.mb }, newer: !!STATE.newer, dirty: STATE.dirty, who: token ? who : '',
+        products: db.machines.slice().sort((x, y) => (x.order || 0) - (y.order || 0)).map(x => ({ id: x.id, name: x.name, series: x.series || '' })) }; }
+    if (p === '/api/admin/publish/login') {
+      token = null; const r = await cloud('/auth/v1/token?grant_type=password', { body: JSON.stringify({ email: String(b.email || '').trim(), password: String(b.password || '') }), headers: { 'Content-Type': 'application/json' } });
+      token = r.access_token; who = r.user?.email || '';
+      if (await cloud('/rest/v1/rpc/has_right', { body: '{"r":"admin.publish"}', headers: { 'Content-Type': 'application/json' } }) !== true) { token = null; throw err(403, 'This account is not approved for publishing yet'); }
+      return { who };
+    }
+    if (p === '/api/admin/publish/load') { const info = await cloudInfo(); if (!info) throw err(404, 'Nothing has been published yet'); db = await cloudLoad(info); Object.assign(STATE, { dirty: false, keep: false, cloudAt: info.at, newer: null, options: db.published?.options || null }); window.Rights.ensureRoles(db); window.BomImport.linkAll(db.assemblies); await persist(); return { ok: true }; }
+    const options = F.cleanOptions(db, b.options), out = F.filterDb(db, options), sum = F.summary(out);
+    if (p === '/api/admin/publish/preview') return sum;
+    if (p === '/api/admin/publish/run') {
+      if (!token) throw err(440, 'Sign in to publish');
+      if (!sum.products) throw err(400, 'Choose at least one product');
+      const now = await cloudInfo(); if (now && now.at !== STATE.cloudAt && b.replace !== now.at) throw Object.assign(err(409, 'Someone published newer data'), { newerAt: now.at });
+      const note = String(b.note || '').trim().slice(0, 200);
+      out.published.note = note; out.published.by = who;
+      const file = await encryptDb(out), mb = Math.round(file.size / 1e5) / 10; if (file.size > 49e6) throw err(400, `Too big to publish: ${mb} MB (the limit is 49 MB). Leave out some products or photos.`);
+      const at = out.published.at, name = `data-${at.replace(/\D/g, '')}-${crypto.randomUUID().slice(0, 8)}.enc`, dir = `/storage/v1/object/${BUCKET}/${SITE_ID}/`;
+      await cloud(dir + name, { body: file, headers: { 'Content-Type': 'application/octet-stream', 'cache-control': 'max-age=31536000' } });
+      const all = [name, ...(now?.files || [])], files = all.slice(0, 10);   // the last 10 publications stay available
+      await cloud(dir + 'current.json', { body: JSON.stringify({ at, file: name, mb, files }), headers: { 'Content-Type': 'application/json', 'x-upsert': 'true', 'cache-control': 'max-age=0' } });
+      if (all.length > 10) cloud(`/storage/v1/object/${BUCKET}`, { method: 'DELETE', body: JSON.stringify({ prefixes: all.slice(10).map(f => `${SITE_ID}/${f}`) }), headers: { 'Content-Type': 'application/json' } }).catch(console.warn);
+      // this browser may hold more than what was published (costs, customers …): then it is never replaced without asking
+      Object.assign(STATE, { dirty: false, keep: options.skip.length > 0 || F.OPTIONS.some(o => !options[o[0]]), cloudAt: at, newer: null, options }); await persist();
+      return { at, mb, summary: sum };
+    }
+    throw err(404, 'Not found');
+  }
 
   function showGate() {
     const gate = document.createElement('div');
@@ -115,8 +191,8 @@ window.STATIC_SITE = true;
 
   /* ---------- business logic (mirror of server.js) ---------- */
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // published without prices / costs / stock: nobody online gets those columns (the numbers are not in the file either)
-  const off = r => !!fresh?.published?.hidden?.includes(r);
+  // published without prices / costs / stock: nobody gets those columns (the numbers are not in the published data either)
+  const off = r => !!db?.published?.hidden?.includes(r);
   const has = (u, r) => !off(r) && window.Rights.has(db, u, r), isCust = u => window.Rights.isCustomerUser(db, u);
   const me = () => db.users.find(u => u.id === sessionStorage.getItem(USER_KEY) && u.status === 'active' && u.active !== false);
   const rolesView = () => db.roles.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)).map(r => ({ ...r, members: db.users.filter(x => x.role === r.id).map(x => ({ id: x.id, name: x.name, email: x.email, status: x.status, customerName: db.customers.find(c => c.id === x.customerId)?.name || '' })) }));
@@ -199,6 +275,7 @@ window.STATIC_SITE = true;
     if (!db) throw err(401, 'Locked');
     if (p === '/api/login') { const u = db.users.find(u => u.email === b.email && u.status === 'active' && u.active !== false); if (!u) throw err(401, 'Unknown user'); sessionStorage.setItem(USER_KEY, u.id); return publicUser(u); }
     const u = me(); if (!u) throw err(401, 'Not signed in');
+    if (p.startsWith('/api/admin/publish')) return publishApi(p, b, u);
     if (p === '/api/logout') { sessionStorage.removeItem(USER_KEY); return { ok: true }; }
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: isCust(u) ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
@@ -387,5 +464,5 @@ window.STATIC_SITE = true;
     }
     throw err(404, 'Route not found');
   }
-  window.LocalAPI = { call, fileBlob, reset() { db = structuredClone(fresh); save(); } };
+  window.LocalAPI = { call, fileBlob, reset() { db = structuredClone(fresh); save(); }, state: () => ({ newer: STATE.newer, problem: STATE.problem }) };
 })();
