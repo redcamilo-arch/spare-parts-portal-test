@@ -7,11 +7,24 @@
 const PH_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h3.2L9 5h6l1.8 2.5H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.600"/></svg>';
 const GEAR_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.200"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg>';
 const isAdminRole = () => ME?.role === 'admin';
-const PN_W = () => 138 + (has('admin.parts.edit') ? 8 : 0) + (isAdminRole() ? 20 : 0);   // room for the buttons in the part-number column
+const INV_KEY = 'sp-inventor-buttons', invOn = () => { try { return localStorage.getItem(INV_KEY) !== 'off'; } catch { return true; } };   // tick box in Administration › Users, remembered in this browser
+const PN_W = () => isAdminRole() && invOn() ? 166 : 138;   // room for the buttons in the part-number column
 function photoBtns(pn) {
-  return (has('admin.parts.edit') ? `<button type="button" class="invbtn" data-phpn="${esc(pn)}" title="Photo from Inventor: double-click copies ${esc(pn)} and waits for the photo that the rule FotoVare makes">${PH_SVG}</button>` : '')
-    + (isAdminRole() ? `<button type="button" class="invbtn" data-ilogic title="iLogic rule: the Inventor rule that takes the photos (one rule for all parts)">${GEAR_SVG}</button>` : '');
+  if (!isAdminRole() || !invOn()) return '';   // both tools are for administrators only (the backends refuse other accounts too)
+  return `<button type="button" class="invbtn" data-phpn="${esc(pn)}" title="Photo from Inventor: double-click copies ${esc(pn)} and waits for the photo that the rule FotoVare makes">${PH_SVG}</button>`
+    + `<button type="button" class="invbtn" data-ilogic title="iLogic rule: the Inventor rule that takes the photos (one rule for all parts)">${GEAR_SVG}</button>`;
 }
+
+/* Administration › Users: administrator tools */
+function adminTools() {
+  if (!isAdminRole()) return '';
+  return `<div class="invtools"><b>Administrator tools</b><label><input type="checkbox" id="invshow" ${invOn() ? 'checked' : ''}> Show Inventor buttons next to part numbers</label><button type="button" class="btn sm" data-ilogicbtn>⚙ iLogic rule</button><span class="muted small">Remembered in this browser. Other accounts never see these buttons.</span></div>`;
+}
+document.addEventListener('change', e => {
+  if (e.target.id !== 'invshow') return; try { localStorage.setItem(INV_KEY, e.target.checked ? 'on' : 'off'); } catch { return toast('This browser could not remember the choice'); }
+  if (!e.target.checked) photoStop(); toast(e.target.checked ? 'Inventor buttons are shown next to part numbers' : 'Inventor buttons are hidden');
+});
+document.addEventListener('click', e => { if (e.target.closest('[data-ilogicbtn]')) ilogicEditor(); });
 
 /* ---- the photo folder: chosen once, remembered in this browser ---- */
 const PHDIR = {
@@ -31,7 +44,7 @@ function photoStop() { const j = PHOTO.job; PHOTO.job = null; if (j) { j.off = t
 function photoBox(html) { let b = $('#phwait'); if (!b) { b = document.createElement('div'); b.id = 'phwait'; } ($('#modal').open ? $('#modal') : document.body).append(b); b.innerHTML = html; return b; }
 
 async function photoFromInventor(pn) {
-  photoStop();
+  photoStop(); if (!isAdminRole()) return toast('Only administrators can use this');
   if (!/^[\w.-]+$/.test(pn)) return toast('This part number cannot be used as a file name');
   const job = PHOTO.job = { pn, t0: Date.now(), hash: location.hash, off: false };
   if (!await copyText(pn)) { photoStop(); return toast('Could not copy the part number'); }
@@ -71,7 +84,7 @@ async function photoWait(job, dir) {
         if (k === last) {   // same size and time twice: the file is finished
           if (await photoWhole(f)) {
             const img = await picture600(f); if (job.off) return;
-            await api(`/api/admin/parts/${encodeURIComponent(job.pn)}/image`, { body: { image: img } });
+            await api(`/api/admin/parts/${encodeURIComponent(job.pn)}/image`, { body: { image: img, from: 'inventor' } });
             if (job.off) return; photoStop(); toast(`Photo of ${job.pn} saved`); return photoShown(job.pn, job.hash);
           }
           bad = 'The file is not a complete PNG picture. Run the rule again.';
@@ -115,6 +128,7 @@ function ilogicDownload(text) {   // UTF-8 with mark and Windows line ends, as I
   toast('Downloaded: ' + ILOGIC_FILE);
 }
 async function ilogicEditor() {
+  if (!isAdminRole()) return toast('Only administrators can use this');
   let S; try { S = await api('/api/admin/ilogic'); } catch (e) { return toast(e.message); }
   let shown = S.active, preview = null; const d = $('#modal'), ver = id => S.versions.find(v => v.id === id);
   modal(`<form class="ilrule"><div class="mh">iLogic rule “FotoVare” <span class="muted small">one rule for all parts</span></div><div class="mb">

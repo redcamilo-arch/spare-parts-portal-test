@@ -2791,7 +2791,7 @@ async function adminUsers(head) {
   const pend = us.filter(u => u.status === 'pending'), rest = us.filter(u => u.status !== 'pending');
   if (ME) { ME.pendingCount = pend.length; renderNav(); }
   const roleName = id => roles.find(r => r.id === id)?.name || '—';
-  $('#view').innerHTML = `<div class="card">${head}
+  $('#view').innerHTML = `<div class="card">${head}${adminTools()}
     <h3 style="margin:6px 0">New account requests ${pend.length ? `<span class="badge b-warn">${pend.length}</span>` : ''}</h3>
     ${pend.length ? `<table><thead><tr><th>Asked on</th><th>Name</th><th>Company</th><th>E-mail</th><th>Phone</th><th>Message</th><th></th></tr></thead><tbody>
       ${pend.map(u => `<tr><td class="nowrap">${fdt(u.createdAt)}</td><td><b>${esc(u.name)}</b></td><td>${esc(u.company)}</td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td><td class="small">${esc(u.message)}</td>

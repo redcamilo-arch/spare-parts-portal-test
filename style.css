@@ -441,3 +441,4 @@ dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-temp
 .ilrule .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.ilrule textarea{width:100%;box-sizing:border-box;height:38vh;min-height:180px;font:12.5px/1.45 ui-monospace,Consolas,monospace;white-space:pre;tab-size:4;margin-top:6px}
 .ilnote{background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 12px;margin:0 0 8px;font-size:13.5px}.ilprev{background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:6px 10px}.ilvers{max-height:24vh;overflow:auto}.ilvers tr.on td{background:#eff6ff}
 @media print{#phwait,.invbtn{display:none}}
+.invtools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--line,#dde);border-radius:8px;background:#f8fafc;padding:8px 12px;margin:4px 0 14px;font-size:14px}.invtools label{display:inline-flex;gap:6px;align-items:center;font-weight:normal;cursor:pointer}

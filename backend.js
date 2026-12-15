@@ -351,6 +351,7 @@ window.STATIC_SITE = true;
     }
     if ((m = p.match(/^\/api\/admin\/parts\/([\w.-]+)\/image$/)) && M === 'POST') {
       need(u, 'admin.parts.edit'); const pt = db.parts[m[1]]; if (!pt) throw err(404, 'Unknown part');
+      if (b.from === 'inventor' && u.role !== 'admin') throw err(403, 'Only administrators can take photos from Inventor');
       if (b.image === null || b.image === '') { if (pt.image) window.Trash.add(db, 'picture', `Picture of ${pt.partNo}${pt.description ? ' · ' + pt.description : ''}`, { partNo: pt.partNo, image: pt.image }, u.name || u.email); delete pt.image; }
       else if (typeof b.image !== 'string' || b.image.length > 600000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.image)) throw err(400, 'Picture must be a JPEG/PNG/WebP under ~400 KB');
       else pt.image = b.image;
