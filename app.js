@@ -1456,7 +1456,6 @@ async function pdfPreview(cv, pg, images, width) {
 }
 /* picture file → JPEG for a page (max 2400 px) */
 async function pagePicture(file) {
-  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') throw new Error('PDF files cannot be added yet — save the drawing as PNG or JPG, or copy it and paste it here with Ctrl+V');
   const src = URL.createObjectURL(file), im = new Image();
   try {
     await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error(`“${file.name}” is not a picture (use PNG, JPG or WebP)`)); im.src = src; });
@@ -1466,8 +1465,53 @@ async function pagePicture(file) {
     return { image: cv.toDataURL('image/jpeg', 0.9), w: cv.width, h: cv.height, name: file.name.replace(/\.\w+$/, '') };
   } finally { URL.revokeObjectURL(src); }
 }
-const pickFiles = many => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/webp'; i.multiple = !!many; i.onchange = () => ok([...i.files]); i.click(); });
-const picsOf = dt => [...(dt?.files || [])].filter(f => f.type.startsWith('image/') || /\.pdf$/i.test(f.name));
+const pickFiles = many => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/webp,application/pdf,.pdf'; i.multiple = !!many; i.onchange = () => ok([...i.files]); i.click(); });
+/* pages of a PDF file → pictures. Read inside the browser with PDF.js (public/pdfreader); the file itself is not stored or sent */
+async function pdfPictures(file, one) {
+  const dir = new URL('pdfreader/', document.baseURI).href, box = document.createElement('div'); box.id = 'pdfprog';
+  box.innerHTML = '<div><b>Reading the PDF…</b><div class="muted small" id="pdfprogt"></div></div>'; const say = t => { $('#pdfprogt', box).textContent = t; };
+  document.body.appendChild(box); say(file.name); let task = null;
+  try {
+    const lib = await import(dir + 'pdf.js'); lib.GlobalWorkerOptions.workerSrc = dir + 'pdf.worker.js';
+    task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: dir + 'cmaps/', standardFontDataUrl: dir + 'standard_fonts/', wasmUrl: dir + 'wasm/', useWasm: false, useWorkerFetch: true });
+    let doc; try { doc = await task.promise; } catch (er) { throw new Error(er.name === 'PasswordException' ? `“${file.name}” is protected with a password — save it without the password first` : `“${file.name}” could not be read as a PDF`); }
+    const draw = async (n, max, cv = document.createElement('canvas')) => {
+      const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: max / Math.max(v.width, v.height) });
+      cv.width = Math.round(vp.width); cv.height = Math.round(vp.height); await pg.render({ canvas: cv, viewport: vp, background: '#fff' }).promise; pg.cleanup(); return cv;
+    };
+    let want = [1]; if (doc.numPages > 1) { box.remove(); want = await pdfChoose(file.name, doc.numPages, draw, one); document.body.appendChild(box); }
+    const out = [], name = file.name.replace(/\.pdf$/i, '');
+    for (const n of want) { say(`Page ${out.length + 1} of ${want.length}`); const cv = await draw(n, 3000); out.push({ image: cv.toDataURL('image/jpeg', 0.88), w: cv.width, h: cv.height, name: doc.numPages > 1 ? `${name} p. ${n}` : name }); cv.width = cv.height = 0; }
+    return out;
+  } finally { box.remove(); task?.destroy(); }
+}
+/* choose pages of a PDF with several pages → [page numbers] */
+function pdfChoose(name, count, draw, one) {
+  return new Promise(done => {
+    modal(`<form><div class="mh">${one ? 'Choose one page' : 'Choose the pages to add'}</div><div class="mb"><div class="toolbar"><b>${esc(name)}</b> <span class="muted small">${count} pages</span>${one ? '' : '<button type="button" class="btn sm" id="ppa">Tick all</button><button type="button" class="btn sm" id="ppn">Untick all</button><label class="small">Pages <input id="ppr" placeholder="e.g. 1-3, 7" autocomplete="off"></label>'}</div>
+      <div class="ppgrid">${[...Array(count)].map((_, i) => `<label class="pp"><canvas data-n="${i + 1}"></canvas><span><input type="${one ? 'radio' : 'checkbox'}" name="pp" value="${i + 1}" ${!one || !i ? 'checked' : ''}> ${i + 1}</span></label>`).join('')}</div></div>
+      <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn pri" id="ppok"></button></div></form>`);
+    const d = $('#modal'), all = $$('[name=pp]', d); let res = [], chain = Promise.resolve(); d.classList.add('wide');
+    const sync = () => { const n = all.filter(x => x.checked).length; $('#ppok', d).textContent = one ? 'Use this page' : `Add ${n} page${n === 1 ? '' : 's'}`; $('#ppok', d).disabled = !n; };
+    const seen = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; seen.unobserve(e.target); chain = chain.then(() => d.open && e.target.isConnected ? draw(+e.target.dataset.n, 300, e.target) : 0).catch(() => {}); }), { root: $('.ppgrid', d), rootMargin: '200px' });
+    $$('canvas', d).forEach(c => seen.observe(c));
+    $('form', d).onsubmit = e => e.preventDefault(); $('form', d).onchange = sync; sync();
+    if (!one) {
+      const tick = fn => { all.forEach(x => { x.checked = fn(+x.value); }); sync(); };
+      $('#ppa', d).onclick = () => tick(() => true); $('#ppn', d).onclick = () => tick(() => false);
+      $('#ppr', d).oninput = e => { const r = e.target.value.split(/[,; ]+/).map(t => t.match(/^(\d+)(?:-(\d+))?$/)).filter(Boolean); tick(n => r.some(m => n >= +m[1] && n <= +(m[2] || m[1]))); };
+    }
+    $('#ppok', d).onclick = () => { res = all.filter(x => x.checked).map(x => +x.value); d.close(); };
+    d.addEventListener('close', async () => { seen.disconnect(); d.classList.remove('wide'); await chain; done(res); }, { once: true });
+  });
+}
+/* pictures and PDF files → list of pictures; a file that cannot be read is reported and skipped */
+async function filePictures(files, one = false) {
+  const out = [];
+  for (const f of files) try { if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') out.push(...await pdfPictures(f, one)); else out.push(await pagePicture(f)); } catch (er) { toast(er.message); }
+  return out;
+}
+const picsOf = dt => [...(dt?.files || [])].filter(f => f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
 
 /* ---- Administration › Catalog PDF: the pages of the printed book ---- */
 async function adminCatalogPdf(head) {
@@ -1513,10 +1557,10 @@ async function adminCatalogPdf(head) {
   const flash = key => { const tr = $(`#cptb tr[data-k="${key}"]`); tr?.scrollIntoView({ block: 'center' }); tr?.classList.add('flash'); };
   const insert = (list, i) => { act(() => rows.splice(insertAt(i), 0, ...list)); flash(list[0].key); };
   async function addPages(files, i) {
-    const add = []; for (const f of files) try { const p = await pagePicture(f); add.push({ key: newKey(), kind: 'page', on: true, title: p.name || 'Page', image: p.image, pics: [] }); } catch (er) { toast(er.message); }
-    if (add.length) { insert(add, i); toast(`${add.length} page(s) added`); }
+    const add = (await filePictures(files)).map(p => ({ key: newKey(), kind: 'page', on: true, title: p.name || 'Page', image: p.image, pics: [] }));
+    if (add.length && $('#cptb')) { insert(add, i); toast(`${add.length} page(s) added`); }
   }
-  const setCover = async (r, f) => { const p = f && await pagePicture(f), x = await api(`/api/admin/catalog-pdf/${plan.m.id}/${r.kind}`, { body: { image: p ? p.image : null } }); plan.cfg[r.kind] = x.image; r.on = !!x.image; render(); changed(); };
+  const setCover = async (r, p) => { const x = await api(`/api/admin/catalog-pdf/${plan.m.id}/${r.kind}`, { body: { image: p ? p.image : null } }); plan.cfg[r.kind] = x.image; r.on = !!x.image; render(); changed(); };
   const rotate = r => { const v = (turnOf(r) + 90) % 360; catalogGroup(rows, r).forEach(x => { x.rot = v; }); };
 
   const render = () => {
@@ -1531,7 +1575,7 @@ async function adminCatalogPdf(head) {
       <td><span class="badge ${{ dwg: 'b-asm', bom: 'b-part', page: 'b-ok' }[r.kind] || 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sheet ' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
       <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
-      <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
+      <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PDF, PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
     }).join('');
     $$('#cptb img[data-r]').forEach(x => { x.style.transform = `rotate(${x.dataset.r}deg)`; });
     $('#cpsum').textContent = `${rows.filter(r => r.on).length} of ${rows.length} items ticked · ${total} PDF pages`;
@@ -1540,7 +1584,7 @@ async function adminCatalogPdf(head) {
 
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><select id="cpm" title="Product">${productsSorted(true).filter(x => x.overviewId).map(x => `<option value="${esc(x.id)}" ${x.id === plan.m.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-      <button class="btn" data-cp="add" title="You can also drop pictures on the list, or paste one with Ctrl+V">＋ Add pages…</button><button class="btn" data-cp="undo">↶ Undo</button>
+      <button class="btn" data-cp="add" title="You can also drop PDF files and pictures on the list, or paste a picture with Ctrl+V">＋ Add pages…</button><button class="btn" data-cp="undo">↶ Undo</button>
       <span id="cpsum" class="muted small"></span><span id="cpstat" class="small muted"></span><span style="flex:1"></span>
       <button class="btn" data-cp="print" title="Opens the PDF in a new tab, ready to print">🖨 Open / print</button><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
     <div class="toolbar"><button class="btn sm" data-cp="all">Tick all</button><button class="btn sm" data-cp="none">Untick all</button><button class="btn sm" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
@@ -1561,7 +1605,7 @@ async function adminCatalogPdf(head) {
   const addDialog = i => {
     const seen = new Set(), asms = CATALOG.flatMap(m => [m.overview && { ...m.overview, id: m.overviewId }, ...(m.assemblies || [])]).filter(a => a && !seen.has(a.id) && seen.add(a.id)).map(a => ({ id: a.id, t: `${a.number} rev ${a.rev} — ${a.title}` }));
     modal(`<form><div class="mh">Add pages</div><div class="mb form">
-      <div class="full"><button type="button" class="btn pri" id="apf">🖼 Pictures from this computer…</button> <span class="muted small">PNG, JPG or WebP — one page per picture</span></div>
+      <div class="full"><button type="button" class="btn pri" id="apf">📄 PDF or pictures from this computer…</button> <span class="muted small">PDF (you choose the pages), PNG, JPG or WebP</span></div>
       <div class="full"><button type="button" class="btn" data-bl="">▯ Blank page, portrait</button> <button type="button" class="btn" data-bl="1">▭ Blank page, landscape</button> <span class="muted small">to put several pictures on</span></div>
       <label class="full">Or a drawing that is already in the portal <input id="apq" list="apl" placeholder="Type a number or a name…" autocomplete="off"><datalist id="apl">${asms.map(a => `<option value="${esc(a.t)}">`).join('')}</datalist></label></div>
       <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn pri" id="apd">Add drawing</button></div></form>`);
@@ -1581,7 +1625,7 @@ async function adminCatalogPdf(head) {
     const a = document.createElement('a'); a.href = href; a.download = `${plan.m.id}-${isCov(r) ? (r.kind === 'cover' ? 'cover' : 'back-cover') : String(r.number || r.title).replace(/[^\w-]+/g, '_')}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
     if (blob) setTimeout(() => URL.revokeObjectURL(href), 4000); toast('Downloaded: ' + a.download);
   };
-  const change = async r => { const f = (await pickFiles())[0]; if (!f) return; try { if (isCov(r)) await setCover(r, f); else { const p = await pagePicture(f); act(() => { r.image = p.image; delete r.ref; }); } } catch (er) { toast(er.message); } };
+  const change = async r => { const p = (await filePictures(await pickFiles(), true))[0]; if (!p) return; try { if (isCov(r)) await setCover(r, p); else { act(() => { r.image = p.image; delete r.ref; }); } } catch (er) { toast(er.message); } };
 
   $('#view').onchange = null;
   $('#view').oninput = e => { const t = e.target.dataset?.title; if (t !== undefined && $('#cptb')) { rows[+t].title = e.target.value; changed(); } };
@@ -1649,16 +1693,16 @@ async function adminCatalogPdf(head) {
     const move = d => { const s = stops(), t = s[s.findIndex(([r, n]) => r === cur && n === p) + d]; if (t) go(...t); };
     const edit = fn => { snap(); fn(); layer(); changed(); };
     const add = box._add = async files => {
-      for (const f of files) try {
-        const im = await pagePicture(f), ar = im.w / im.h, w = Math.min(0.4, 0.5 * pg.h * ar / pg.w), n = all().length % 6;
+      for (const im of await filePictures(files)) {
+        const ar = im.w / im.h, w = Math.min(0.4, 0.5 * pg.h * ar / pg.w), n = all().length % 6;
         const q = { image: im.image, ar, w, x: (1 - w) / 2 + 0.03 * n, y: 0.25 + 0.03 * n, rot: 0, p }; edit(() => { (cur.pics ||= []).push(q); sel = q; });
-      } catch (er) { toast(er.message); }
+      }
     };
     const del = () => { const x = sel && all().find(a => a.q === sel); if (x) edit(() => { x.r.pics.splice(x.r.pics.indexOf(sel), 1); sel = null; }); };
     const back = () => { if (undo.length <= undo0) return; const key = cur.key, old = undo.pop(); rows.length = 0; rows.push(...old); catalogNumber(rows); changed(); go(rows.find(r => r.key === key), p); };
     const close = () => { box.remove(); window.removeEventListener('keydown', key, true); window.removeEventListener('resize', draw); if ($('#cptb')) render(); };
     const key = e => {
-      if (!$('#cptb')) return close(); if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k = e.key;
+      if (!$('#cptb')) return close(); if ($('#modal').open) return; if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k = e.key;
       if (k === 'Escape') { e.preventDefault(); if (sel) { sel = null; layer(); } else close(); }
       else if (k === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); back(); }
       else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); del(); }

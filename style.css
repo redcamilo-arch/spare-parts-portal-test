@@ -407,3 +407,5 @@ label.chk{display:flex;gap:7px;align-items:flex-start;font-weight:normal;margin:
 #pged .pglay{position:absolute;inset:0}.pgpic{position:absolute;cursor:move;outline:1px dashed #60a5fa}.pgpic.sel{outline:2px solid #2563eb;z-index:2}.pgpic img{position:absolute;left:50%;top:50%;pointer-events:none;max-width:none}
 .pgpic i{position:absolute;right:-9px;bottom:-9px;width:18px;height:18px;background:#2563eb;border:2px solid #fff;border-radius:50%;cursor:nwse-resize}
 #pged .pghint{color:#e5e7eb;text-align:center;font-size:13px;padding:6px}
+dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;max-height:58vh;overflow:auto;padding:4px}
+.pp{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:6px;border:1px solid #e5e7eb;border-radius:6px;padding:8px;cursor:pointer;background:#f3f4f6;min-height:150px}.pp:has(input:checked){border-color:#2563eb;background:#eff6ff}.pp canvas{max-width:100%;max-height:190px;background:#fff;box-shadow:0 1px 4px #0003}
