@@ -38,7 +38,7 @@ async function adminDesigner(head) {
 
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><select id="dsr" style="max-width:280px"></select>
-      <label class="small"><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> Photo column</label><label class="small"><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> Revisions</label><span style="flex:1"></span>
+      <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
       <button class="btn" data-ds="undo" title="Ctrl+Z">↶ Undo</button><button class="btn pri" data-ds="save">Save design</button></div>
     <div class="toolbar"><label class="small">Design name <input id="dsname" maxlength="80" style="width:180px"></label>
       <button class="btn sm" data-ds="file" title="Saves this design as a file on your computer">⬇ Save design file</button><button class="btn sm" data-ds="import" title="Opens a design file. You see it first; it is used for printing after “Save design”.">⬆ Import design file</button><button class="btn sm" data-ds="std">↺ Standard design</button><input type="file" id="dsf" accept=".json,application/json" hidden></div>
