@@ -2260,13 +2260,14 @@ async function adminPublish(head) {
   const d = await api('/api/admin/publish'), skip = new Set(d.options.skip);
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">The original stays on this computer. Only what you tick is copied, encrypted and sent to the <b>TEST</b> page; the LIVE page is not changed. Everyone with the access password can read what you publish.</p>
+    <p class="small">This computer: <b>${esc(d.computer)}</b> — ${d.buildOnly ? '<span class="badge b-bad">Building only, publishing is blocked here</span>' : '<span class="badge b-ok">Can publish</span>'}</p>
     <p class="small">${d.last ? `Last published: <b>${fdt(d.last.at)}</b> by ${esc(d.last.by)} — ${esc(d.last.note)}` : 'Not published from this page yet.'}</p>
     <form id="pubf"><div class="grid2"><div><h3>What to include</h3><div class="expopts">${d.choices.map(([id, l, h]) => `<label><input type="checkbox" name="${id}" ${d.options[id] ? 'checked' : ''}><span><b>${esc(l)}</b><br><span class="muted small">${esc(h)}</span></span></label>`).join('')}</div></div>
       <div><h3>Products</h3><p class="small"><a href="#" data-all="1">All</a> · <a href="#" data-all="0">None</a></p><div class="expopts pubprod">${d.products.map(p => `<label><input type="checkbox" data-prod="${esc(p.id)}" ${skip.has(p.id) ? '' : 'checked'}><span>${esc(p.name)} <span class="muted small">${esc(p.series)}</span></span></label>`).join('')}</div></div></div>
       <h3>This will go online</h3><p id="pubsum" class="small">…</p>
       <label>Note <input name="note" maxlength="200" placeholder="What is new? (optional)" style="width:min(420px,100%)"></label>
       <p class="muted small">Publishing replaces the online data, including changes people made on the page in their own browser. Unticking something removes it from the page, but earlier encrypted versions stay in the page's history.</p>
-      <div class="row"><button class="btn pri" id="pubgo" ${d.connected && !d.busy ? '' : 'disabled'}>☁ Publish to TEST</button><span id="pubmsg" class="small">${d.connected ? (d.busy ? 'A publication is running…' : '') : 'This computer is not connected to the web page yet.'}</span></div></form></div>`;
+      <div class="row"><button class="btn pri" id="pubgo" ${d.connected && !d.busy ? '' : 'disabled'}>☁ Publish to TEST</button><span id="pubmsg" class="small">${d.connected ? (d.busy ? 'A publication is running…' : '') : (d.buildOnly ? 'Publish from the work computer.' : 'This computer is not connected to the web page yet.')}</span></div></form></div>`;
   const f = $('#pubf'); let n = 0, sum = null;
   const opts = () => ({ ...Object.fromEntries(d.choices.map(([id]) => [id, f.elements[id].checked])), skip: $$('[data-prod]').filter(x => !x.checked).map(x => x.dataset.prod) });
   const preview = async () => {
