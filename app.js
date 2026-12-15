@@ -607,7 +607,7 @@ async function viewAdmin(tab) {
   const tabs = adminTabs();
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -1108,11 +1108,11 @@ if (!window.STATIC_SITE) boot();
    product structure (depth-first, each assembly once): its drawing page(s) + its parts
    list page(s) → back cover.  Administration › Catalog PDF decides which pages go in.
    ========================================================= */
-const PDF_W = 595.28, PDF_H = 841.89, PDF_RED = '0.89 0.153 0.169';
+const PDF_W = 595.28, PDF_H = 841.89;
+let PDF_DESIGN = CatalogDesign.std();   // places, sizes and colours (Administration › Catalog Designer)
 const BOM_ROWS = 44, TOC_ROWS = 40;
 // interior pages: 'landscape' = one page per drawing with structure | drawing | parts list; 'portrait' = drawing page + parts list page
 let PDF_STYLE = 'landscape';
-const LS_ROWS = 23, TOC_ROWS_L = 24;
 const pdfNum = v => String(Math.round(v * 100) / 100);
 function pdfStr(s) {   // WinAnsi literal string (Danish æøå work; unknown characters become ?)
   const map = { '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '€': 0x80, '…': 0x85 };
@@ -1214,7 +1214,7 @@ async function pdfLoadImage(url, max = 3000) {   // any picture → JPEG bytes (
 async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
   const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
   const cfg = await api('/api/catalog-pdf/' + m.id), asm = new Map(), rows = [], seen = new Set();
-  PDF_STYLE = cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape';
+  PDF_STYLE = cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape'; PDF_DESIGN = CatalogDesign.clean(cfg.design);
   const get = async id => { if (!asm.has(id)) asm.set(id, await api('/api/assemblies/' + id).catch(() => null)); return asm.get(id); };
   rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' });
   rows.push({ key: 'toc', kind: 'toc', title: 'Contents (from the product structure)' });
@@ -1254,10 +1254,10 @@ function catalogPageCount(r, on) {
     const mine = on.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     if (mine[0] !== r) return 0;
     const sheets = mine.filter(x => x.kind === 'dwg').length, bom = mine.find(x => x.kind === 'bom');
-    return Math.max(1, sheets, bom ? Math.ceil(bom.lines / LS_ROWS) : 0);
+    return Math.max(1, sheets, bom ? Math.ceil(bom.lines / CatalogDesign.rows(PDF_DESIGN)) : 0);
   }
   if (r.kind === 'bom') return Math.max(1, Math.ceil(r.lines / BOM_ROWS));
-  if (r.kind === 'toc') return Math.max(1, Math.ceil(catalogTocEntries(on).length / (PDF_STYLE === 'landscape' ? TOC_ROWS_L : TOC_ROWS)));
+  if (r.kind === 'toc') return Math.max(1, Math.ceil(catalogTocEntries(on).length / (PDF_STYLE === 'landscape' ? CatalogDesign.tocRows(PDF_DESIGN) : TOC_ROWS)));
   return 1;
 }
 /* rows that are printed on the same page: in the landscape style the drawing and its parts list share one */
@@ -1275,21 +1275,21 @@ function catalogNumber(rows) {     // printed page numbers for the ticked pages
 }
 
 /* ---- draw the PDF ---- */
-async function renderCatalogPdf(plan, edition, progress = () => {}, { only = null } = {}) {   // only: preview of one row → { pages, images }
-  const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on);
+async function renderCatalogPdf(plan, edition, progress = () => {}, { only = null, cache = null } = {}) {   // only: preview of one row → { pages, images }; cache: keeps the pictures between previews
+  const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on), D = PDF_DESIGN, C = CatalogDesign.rgb, PDF_RED = C(D.band.bg), LS_ROWS = CatalogDesign.rows(D);
   catalogNumber(plan.rows);
   const firstPage = new Map(); for (const r of rows) if (r.id && !firstPage.has(r.id)) firstPage.set(r.id, r.page);
   const dwgPage = new Map(); for (const r of rows) if (r.kind === 'dwg' && !dwgPage.has(r.id)) dwgPage.set(r.id, r.page);
   const ver = document.querySelector('meta[name="app-version"]')?.content || '';
   const today = new Date().toISOString().slice(0, 10), product = m.model || m.name;
-  const images = [], imgIdx = new Map(), pages = [];
+  const images = cache?.images || [], imgIdx = cache?.idx || new Map(), pages = [];
   const loadImg = async url => { if (!imgIdx.has(url)) { imgIdx.set(url, images.length); images.push(await pdfLoadImage(url)); } return imgIdx.get(url); };
   const L = 36, R = PDF_W - 36;
   const band = (pg, sub, lm = L) => {
     const H = pg.h, rm = pg.w - lm;
     pg.rect(0, H - 46, pg.w, 46, PDF_RED);
-    pg.text(lm, H - 30, product, { size: 16, bold: true, color: '1 1 1' });
-    pg.text(lm + pdfTextW(product, 16, true) + 10, H - 30, 'SPARE PARTS LIST', { size: 10, bold: true, color: '1 1 1' });
+    pg.text(lm, H - 30, product, { size: 16, bold: true, color: C(D.band.color) });
+    pg.text(lm + pdfTextW(product, 16, true) + 10, H - 30, D.band.label, { size: 10, bold: true, color: C(D.band.labelColor) });
     pg.text(rm, H - 30, sub, { size: 9, color: '1 1 1', align: 'right' });
   };
   const footer = (pg, no, lm = L) => {
@@ -1306,18 +1306,21 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     return pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top, s.text);
   };
   // ---- landscape interior page (style sheet): structure tree + drawing (left) · red band, number, parts list (right) ----
-  const BLUE = '0.15 0.39 0.85', BLUEBG = '0.9 0.94 0.99', GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
+  const GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
   const productName = m.name || product;
   // picture of a drawing page: the drawing of the portal, or the picture chosen for this PDF instead
   const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : asm.get(x.id)?.sheets?.[x.sheet];
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
-  const bandR = (pg, BX) => {   // red band over the right column, to the page edge
-    const H = pg.h;
-    pg.rect(BX - 14, H - 64, pg.w - BX + 14, 48, PDF_RED);
-    pg.text(BX + 2, H - 46, productName, { size: 16, bold: true, color: '1 1 1' });
-    pg.text(BX + 2 + pdfTextW(productName, 16, true) + 10, H - 46, 'SPARE PARTS LIST', { size: 10, color: '1 1 1' });
+  const bandR = pg => {   // coloured band with the product name
+    const b = D.band, y = pg.h - b.y - b.h / 2 - b.size * 0.375, x = b.x + 16, R = b.x + b.w - 6; if (!b.on) return;
+    pg.rect(b.x, pg.h - b.y - b.h, b.w, b.h, C(b.bg));
+    pg.text(x, y, productName, { size: b.size, bold: true, color: C(b.color), maxW: R - x });
+    const lx = x + pdfTextW(productName, b.size, true) + 10; if (b.label && lx < R - 20) pg.text(lx, y, b.label, { size: b.labelSize, color: C(b.labelColor), maxW: R - lx });
   };
-  const footR = (pg, no) => pg.text(pg.w - 28, 14, `Edition ${edition}   ·   Page ${no}`, { size: 7, color: GREY, align: 'right' });
+  const footR = (pg, no) => {
+    const f = D.footer, t = f.text.replace(/\{edition\}/gi, edition).replace(/\{page\}/gi, no).replace(/\{product\}/gi, productName).replace(/\{date\}/gi, today); if (!f.on) return;
+    pg.text(f.align === 'left' ? f.x : f.align === 'center' ? f.x + f.w / 2 : f.x + f.w, pg.h - f.y - f.h / 2 - f.size * 0.36, t, { size: f.size, color: C(f.color), align: f.align, maxW: f.w });
+  };
   const subsOf = x => [...new Set((x?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
   const spread = async r => {
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
@@ -1331,81 +1334,80 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       entries.push({ id: k, d: path.length, open: showGrand && gk.length > 0, closed: !showGrand && gk.length > 0 });
       if (showGrand) for (const g of gk) entries.push({ id: g, d: path.length + 1, closed: subsOf(asm.get(g)).length > 0 });
     }
-    const MAXE = 14, shown = entries.slice(0, MAXE);
+    const T = D.tree, TB = D.table, G = D.drawing, HD = D.heading, cols = CatalogDesign.columns(D, { photos: plan.photos !== false, revisions: !!plan.revisions }), HH = CatalogDesign.headH(D), rh = TB.row;
+    const MAXE = T.on ? Math.max(1, Math.floor(T.h / T.row + 1e-6)) : 0, shown = entries.slice(0, MAXE);
     for (let p = 0; p < r.pages; p++) {
-      const pg = new PdfPage(PDF_H, PDF_W), W = pg.w, H = pg.h, no = r.page + p;
-      const LM = 24, BX = Math.round(W * 0.566), BR = W - 28, BW = BR - BX;
+      const pg = new PdfPage(PDF_H, PDF_W), H = pg.h, no = r.page + p;
 
-      // LEFT TOP — structure tree (like the portal)
-      const TT = H - 30, EH = 17.5, TW = 178;
+      // structure tree (like the portal)
+      const TT = H - T.y, EH = T.row, TW = T.w * 0.5934, z = T.size / 8;
       shown.forEach((e, k) => {
-        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = LM + 8 + e.d * 11, info = asm.get(e.id) || {};
-        if (e.cur) pg.rect(LM, y, TW, EH, BLUEBG);
-        if (e.d) pg.line(x - 11, y, x - 11, y + EH, LINE, 0.6);     // guide line of the parent level
-        if (e.open) pg.poly([[x - 3, cy + 1.8], [x + 3, cy + 1.8], [x, cy - 2.4]], GREY);
-        else if (e.closed) pg.poly([[x - 1.8, cy + 3], [x - 1.8, cy - 3], [x + 2.6, cy]], GREY);
-        else pg.circle(x, cy, 2.1, GREY);
+        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = T.x + 8 * z + e.d * 11 * z, info = asm.get(e.id) || {};
+        if (e.cur) pg.rect(T.x, y, TW, EH, C(T.activeBg));
+        if (e.d) pg.line(x - 11 * z, y, x - 11 * z, y + EH, LINE, 0.6);     // guide line of the parent level
+        if (e.open) pg.poly([[x - 3 * z, cy + 1.8 * z], [x + 3 * z, cy + 1.8 * z], [x, cy - 2.4 * z]], GREY);
+        else if (e.closed) pg.poly([[x - 1.8 * z, cy + 3 * z], [x - 1.8 * z, cy - 3 * z], [x + 2.6 * z, cy]], GREY);
+        else pg.circle(x, cy, 2.1 * z, GREY);
         const label = e.d === 0 ? (info.number || e.id) : (info.title || info.number || e.id);
-        pg.text(x + 8, cy - 2.8, label, { size: 8, color: e.cur ? BLUE : '0.2 0.2 0.22', maxW: LM + 300 - x - 8 });
-        if (plan.interactive && !e.cur && firstPage.has(e.id)) pg.link(LM, y, LM + TW, y + EH, firstPage.get(e.id) - 1);
+        pg.text(x + 8 * z, cy - 0.35 * T.size, label, { size: T.size, color: C(e.cur ? T.active : T.color), maxW: Math.max(10, T.x + T.w - x - 8 * z) });
+        if (plan.interactive && !e.cur && firstPage.has(e.id)) pg.link(T.x, y, T.x + TW, y + EH, firstPage.get(e.id) - 1);
       });
       let treeBottom = TT - shown.length * EH;
-      if (entries.length > MAXE) { pg.text(LM + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
+      if (T.on && entries.length > MAXE) { pg.text(T.x + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
 
-      // LEFT — the drawing, under the structure
-      const s = sheets.length ? sheetOf(sheets[Math.min(p, sheets.length - 1)]) : null, DT = treeBottom - 10, DB = 24;
-      const place = s ? await drawImg(pg, s, { x: LM, y: DB, w: BX - 30 - LM, h: DT - DB }) : null;
-      if (!s) pg.text((LM + BX - 30) / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
+      // the drawing (directly under the structure, or in its own place)
+      const DB = H - G.y - G.h, DT = Math.max(DB + 20, G.under && T.on ? treeBottom - 10 : H - G.y);
+      const s = G.on && sheets.length ? sheetOf(sheets[Math.min(p, sheets.length - 1)]) : null;
+      const place = s ? await drawImg(pg, s, { x: G.x, y: DB, w: G.w, h: DT - DB }) : null;
+      if (G.on && !s) pg.text(G.x + G.w / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
+      pg.drawTop = H - DT;   // for the designer
 
-      // RIGHT — band, number, parts list
-      bandR(pg, BX);
-      pg.text(BX + 2, H - 98, r.number, { size: 17, bold: true });
-      const sub2 = [plan.revisions ? `Rev. ${r.rev}` : '', p ? '(continued)' : ''].filter(Boolean).join('   ');
-      if (sub2) pg.text(BX + 2 + pdfTextW(r.number, 17, true) + 10, H - 98, sub2, { size: 9, color: GREY });
-      pg.text(BX + 2, H - 113, a?.title || r.title, { size: 8.5, color: '0.4 0.4 0.42', maxW: BW - 4 });
-      const ph = plan.photos !== false, X = BX - (ph ? 0 : 26);   // without photos the columns move left and the description gets the room
-      const c = { item: BX + 4, photo: BX + 40, qty: X + 66, pn: X + 80, rev: X + 140, desc: plan.revisions ? X + 166 : X + 142, see: BR - 4 }, top = H - 140, rh = 18;
-      pg.rect(BX, top - 5, BW, 17, '0.93 0.94 0.95');
-      pg.text(c.item, top, 'ITEM', { size: 7.5, bold: true });
-      if (ph) pg.text(c.photo, top, 'PHOTO', { size: 7.5, bold: true, align: 'center' });
-      pg.text(c.qty, top, 'QTY', { size: 7.5, bold: true, align: 'center' });
-      pg.text(c.pn, top, 'PART NUMBER', { size: 7.5, bold: true });
-      if (plan.revisions) pg.text(c.rev, top, 'REV.', { size: 7.5, bold: true });
-      pg.text(c.desc, top, 'DESCRIPTION', { size: 7.5, bold: true });
-      pg.text(c.see, top, 'SEE PAGE', { size: 7.5, bold: true, align: 'right' });
-      const list = items.slice(p * LS_ROWS, (p + 1) * LS_ROWS);
+      // band, number, parts list
+      bandR(pg);
+      const hx = HD.x + 2, hy = H - HD.y - HD.size * 0.9412;
+      if (HD.on) {
+        pg.text(hx, hy, r.number, { size: HD.size, bold: true, color: C(HD.color), maxW: HD.w - 4 });
+        const sub2 = [plan.revisions ? `Rev. ${r.rev}` : '', p ? '(continued)' : ''].filter(Boolean).join('   ');
+        if (sub2) pg.text(hx + pdfTextW(r.number, HD.size, true) + 10, hy, sub2, { size: HD.size * 9 / 17, color: GREY });
+        pg.text(hx, hy - HD.titleSize * 1.2 - 4.8, a?.title || r.title, { size: HD.titleSize, color: C(HD.titleColor), maxW: HD.w - 4 });
+      }
+      const top = H - TB.y - HH, list = TB.on ? items.slice(p * LS_ROWS, (p + 1) * LS_ROWS) : [], cy = (y, sz) => y + rh / 2 - sz * 0.35, ink = C(TB.color);   // top: lower edge of the header
+      if (TB.on) { pg.rect(TB.x, top, TB.w, HH, C(TB.headBg)); for (const c of cols) pg.text(c.tx, top + 5, c.title, { size: TB.headSize, bold: true, align: c.align, color: C(TB.headColor) }); }
       for (let k = 0; k < list.length; k++) {
-        const i = list[k], y = top - 5 - (k + 1) * rh, ty = y + 6.2, sub = i.subAssembly;
-        pg.text(c.item, ty, i.pos, { size: 8 });
-        if (ph && i.part?.image) { try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.photo - 13, y: y + 2, w: 26, h: rh - 4 }); } catch {} }
-        pg.text(c.qty, ty, i.qty, { size: 8, align: 'center' });
-        pg.text(c.pn, ty, i.partNo, { size: 8, bold: !!sub });
-        if (plan.revisions) pg.text(c.rev, ty, i.rev || '—', { size: 8 });
-        pg.text(c.desc, ty, i.part?.description || '', { size: 8, bold: !!sub, maxW: c.see - 30 - c.desc });
-        if (sub && firstPage.has(sub.id)) pg.text(c.see, ty, `p. ${firstPage.get(sub.id)}`, { size: 8, color: PDF_RED, align: 'right' });
-        pg.line(BX, y, BR, y, LINE, 0.5);
-        if (plan.interactive) {
+        const i = list[k], y = top - (k + 1) * rh, ty = cy(y, TB.size), sub = i.subAssembly;
+        if (TB.zebraOn && k % 2) pg.rect(TB.x, y, TB.w, rh, C(TB.zebra));
+        for (const c of cols) {
+          const o = { size: TB.size, align: c.align, color: ink, maxW: c.max };
+          if (c.id === 'photo') { if (i.part?.image) try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.x + 1, y: y + 2, w: c.w - 2, h: rh - 4 }); } catch {} }
+          else if (c.id === 'see') { if (sub && firstPage.has(sub.id)) pg.text(c.tx, ty, `p. ${firstPage.get(sub.id)}`, { ...o, color: C(TB.see) }); }
+          else pg.text(c.tx, ty, c.id === 'item' ? i.pos : c.id === 'qty' ? i.qty : c.id === 'pn' ? i.partNo : c.id === 'rev' ? i.rev || '—' : i.part?.description || '', { ...o, bold: !!sub && (c.id === 'pn' || c.id === 'desc') });
+        }
+        pg.line(TB.x, y, TB.x + TB.w, y, C(TB.line), 0.5);
+        const pn = cols.find(c => c.id === 'pn');
+        if (plan.interactive && pn) {
           // the part number is clickable: sub-assembly → its page; part → its bobble on the drawing
           const hs = place && (s.hotspots || []).find(h => String(h.pos) === String(i.pos));
-          if (sub && firstPage.has(sub.id)) pg.link(c.pn - 2, y, c.desc - 4, y + rh, firstPage.get(sub.id) - 1);
-          else if (hs) pg.link(c.pn - 2, y, c.desc - 4, y + rh, no - 1, [place.x + hs.x * place.w - 70, place.y + place.h - hs.y * place.h + 55, 0]);
+          if (sub && firstPage.has(sub.id)) pg.link(pn.x, y, pn.x + pn.w, y + rh, firstPage.get(sub.id) - 1);
+          else if (hs) pg.link(pn.x, y, pn.x + pn.w, y + rh, no - 1, [place.x + hs.x * place.w - 70, place.y + place.h - hs.y * place.h + 55, 0]);
         }
       }
-      if (!items.length) pg.text(BX + BW / 2, top - 30, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
+      if (TB.on && !items.length) pg.text(TB.x + TB.w / 2, top - 25, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
+      const B = D.bubbles, bz = B.size / 100;
       // coloured bobbles (yellow = part, green = sub-assembly), like in the portal
       if (plan.interactive && plan.colored && place) for (const h of s.hotspots || []) {
         const it = items.find(i => String(i.pos) === String(h.pos)) || (a?.items || []).find(i => String(i.pos) === String(h.pos)); if (!it) continue;
-        const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(4, 11 / 1000 * place.w);
-        if (it.subAssembly) pg.bubble(bx, by, rr, '0.53 0.94 0.67', '0.09 0.64 0.29'); else pg.bubble(bx, by, rr, '1 0.87 0.34', '0.79 0.54 0.02');
+        const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(4, 11 / 1000 * place.w) * bz;
+        if (it.subAssembly) pg.bubble(bx, by, rr, C(B.sub), C(B.subRing)); else pg.bubble(bx, by, rr, C(B.part), C(B.partRing));
       }
       // bobbles: sub-assembly → its page; part → its line in the parts list
       if (plan.interactive && place) for (const h of s.hotspots || []) {
-        const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(5, 12 / 1000 * place.w);
+        const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(5, 12 / 1000 * place.w) * bz;
         const idx = items.findIndex(i => String(i.pos) === String(h.pos)); if (idx < 0) continue;
         const it = items[idx], sp = it.subAssembly && firstPage.get(it.subAssembly.id);
         if (sp) { pg.link(bx - rr, by - rr, bx + rr, by + rr, sp - 1); continue; }
-        const pp = Math.floor(idx / LS_ROWS), ry = top - 5 - ((idx % LS_ROWS) + 1) * rh;
-        pg.link(bx - rr, by - rr, bx + rr, by + rr, r.page + pp - 1, [BX - 8, ry + rh + 70, 2]);
+        if (!TB.on) continue;
+        const pp = Math.floor(idx / LS_ROWS), ry = top - ((idx % LS_ROWS) + 1) * rh;
+        pg.link(bx - rr, by - rr, bx + rr, by + rr, r.page + pp - 1, [TB.x - 8, ry + rh + 70, 2]);
       }
       footR(pg, no); pages.push(pg);
     }
@@ -1473,21 +1475,21 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     } else if (r.kind === 'toc') {
       const entries = catalogTocEntries(rows);
       for (let p = 0; p < r.pages; p++) {
-        const pg = PDF_STYLE === 'landscape' ? new PdfPage(841.89, 595.28) : new PdfPage(), no = r.page + p, R = pg.w - L, PDF_H = pg.h, TR = PDF_STYLE === 'landscape' ? TOC_ROWS_L : TOC_ROWS;
-        if (PDF_STYLE === 'landscape') bandR(pg, Math.round(pg.w * 0.566)); else band(pg, `Edition ${edition}`);
-        pg.text(L, PDF_H - 80, p ? 'Contents (continued)' : 'Contents', { size: 18, bold: true });
-        pg.text(L, PDF_H - 97, `Product structure of ${m.overview?.title || product}`, { size: 9.5, color: '0.3 0.3 0.3' });
-        const top = PDF_H - 124, rh = 16;
-        pg.text(L + 4, top, 'ASSEMBLY', { size: 8, bold: true }); pg.text(R - 150, top, 'PART NUMBER', { size: 8, bold: true });
-        if (plan.revisions) pg.text(R - 64, top, 'REV.', { size: 8, bold: true }); pg.text(R - 4, top, 'PAGE', { size: 8, bold: true, align: 'right' });
-        pg.line(L, top - 5, R, top - 5, '0.6 0.6 0.6', 0.6);
+        const ls = PDF_STYLE === 'landscape', pg = ls ? new PdfPage(PDF_H, PDF_W) : new PdfPage(), no = r.page + p, K = ls ? D.toc : { ...CatalogDesign.std().toc, title: D.toc.title, x: L, w: R - L };
+        const X = K.x, XR = K.x + K.w, ts = K.textSize, hs = ts * 8 / 9.5, TR = ls ? CatalogDesign.tocRows(D) : TOC_ROWS, ink = C(K.color), top = pg.h - K.y - 62, rh = K.row, f = ts / 9.5;
+        if (ls) bandR(pg); else band(pg, `Edition ${edition}`);
+        pg.text(X, top + 44, K.title + (p ? ' (continued)' : ''), { size: K.size, bold: true, color: ink });
+        pg.text(X, top + 27, `Product structure of ${m.overview?.title || product}`, { size: 9.5, color: '0.3 0.3 0.3' });
+        pg.text(X + 4, top, 'ASSEMBLY', { size: hs, bold: true }); pg.text(XR - 150 * f, top, 'PART NUMBER', { size: hs, bold: true });
+        if (plan.revisions) pg.text(XR - 64 * f, top, 'REV.', { size: hs, bold: true }); pg.text(XR - 4, top, 'PAGE', { size: hs, bold: true, align: 'right' });
+        pg.line(X, top - 5, XR, top - 5, '0.6 0.6 0.6', 0.6);
         entries.slice(p * TR, (p + 1) * TR).forEach((e, k) => {
-          const y = top - 5 - (k + 1) * rh + 5, x = L + 4 + e.depth * 14, top0 = e.depth === 0 && !e.extra;
-          pg.text(x, y, (e.depth ? '– ' : '') + e.title, { size: 9.5, bold: top0, maxW: R - 160 - x });
-          pg.text(R - 150, y, e.number, { size: 9.5 }); if (plan.revisions) pg.text(R - 64, y, e.rev, { size: 9.5 });
-          pg.text(R - 4, y, firstPage.get(e.id), { size: 9.5, bold: true, align: 'right' });
-          if (plan.interactive && firstPage.has(e.id)) pg.link(L, y - 5, R, y + 11, firstPage.get(e.id) - 1);
-          pg.line(L, y - 5, R, y - 5, '0.9 0.9 0.92', 0.4);
+          const b = top - 5 - (k + 1) * rh, y = b + rh / 2 - 3 - (ts - 9.5) * 0.35, x = X + 4 + e.depth * 14, top0 = e.depth === 0 && !e.extra;
+          pg.text(x, y, (e.depth ? '– ' : '') + e.title, { size: ts, bold: top0, maxW: XR - 160 * f - x, color: ink });
+          pg.text(XR - 150 * f, y, e.number, { size: ts, color: ink }); if (plan.revisions) pg.text(XR - 64 * f, y, e.rev, { size: ts, color: ink });
+          pg.text(XR - 4, y, firstPage.get(e.id), { size: ts, bold: true, align: 'right', color: ink });
+          if (plan.interactive && firstPage.has(e.id)) pg.link(X, b, XR, b + rh, firstPage.get(e.id) - 1);
+          pg.line(X, b, XR, b, '0.9 0.9 0.92', 0.4);
         });
         if (PDF_STYLE === 'landscape') footR(pg, no); else footer(pg, no);
         pages.push(pg);
@@ -2774,7 +2776,7 @@ function adminTabs() {
     ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
     ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
-    ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
+    ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['designer', '🎨 Catalog Designer', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
     ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI]].filter(t => t[2]);
 }
