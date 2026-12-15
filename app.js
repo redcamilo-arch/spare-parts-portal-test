@@ -274,14 +274,14 @@ window.addEventListener('hashchange', () => { const t = $('#hstip'); if (t) t.hi
 /* parts-list columns: [key, label, default width, numeric] — widths resizable and remembered */
 const COLS_KEY = 'sp-cols-v1';
 function bomCols(staff) {
-  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', 138], ['rev', 'Rev.', 58], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
+  return [['pos', 'Pos.', 52], ['type', 'Type', 100], ['pic', 'Picture', 74], ['pn', 'Part no.', PN_W()], ['rev', 'Rev.', 58], ['desc', 'Description', 240], ['qty', 'Qty', 52, 1],
     ...(staff ? [['cost', 'Cost', 105, 1], ['list', 'List price', 110, 1], ['stock', 'Stock', 64, 1], ['loc', 'Location', 86]] : [['price', 'Your price', 110, 1]]),
     ['avail', 'Availability', 130], ['add', '', 86]];
 }
 function bomHead(staff) {
   let W = {}; try { W = JSON.parse(localStorage.getItem(COLS_KEY) || '{}'); } catch {}
   const cols = bomCols(staff);
-  return `<colgroup>${cols.map(([k, , w]) => `<col data-col="${k}" style="width:${W[k] || w}px">`).join('')}</colgroup>
+  return `<colgroup>${cols.map(([k, , w]) => `<col data-col="${k}" style="width:${k === 'pn' ? Math.max(W[k] || 0, w) : W[k] || w}px">`).join('')}</colgroup>
     <thead><tr>${cols.map(([k, l, , n]) => `<th class="${n ? 'num' : ''}${l ? ' sorth' : ''}" data-sort="${k}"${l ? ' title="Double-click to sort A→Z / Z→A"' : ''}>${l}${k === 'pn' ? '<input class="pnfilter" type="text" spellcheck="false" autocomplete="off" title="Filter part numbers" aria-label="Filter part numbers">' : ''}<span class="sortmark"></span><span class="colrs" data-col="${k}" title="Drag to resize column · double-click to reset"></span></th>`).join('')}</tr></thead>`;
 }
 /* parts-list sorting: double-click a column name → A→Z, again → Z→A. The last column used decides the order
@@ -415,15 +415,18 @@ function thumb(i) {
   if (p.image) return `<img class="thumb" src="${p.image}" alt="" data-act="part" data-pn="${esc(i.partNo)}" title="Click for details">`;
   return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Double-click to upload a picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
 }
+async function picture600(f) {   // part pictures are stored with max 600 px
+  const img = await createImageBitmap(f), s = Math.min(1, 600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
 function pickPicture(pn, after) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     try {
-      const img = await createImageBitmap(f), s = Math.min(1, 600 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      await api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: c.toDataURL('image/jpeg', 0.85) } });
+      await api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: await picture600(f) } });
       toast('Picture saved'); after ? after() : route();
     } catch (er) { toast(er.message || 'Could not read the picture'); }
   };
@@ -1068,7 +1071,7 @@ document.addEventListener('dblclick', e => {
 });
 // copy button: a single click only hints, a double-click copies the part number
 const CP_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></svg>';
-function cpBtn(pn) { return `<button type="button" class="cpbtn" data-cp="${esc(pn)}" title="Double-click to copy ${esc(pn)}">${CP_SVG}</button>`; }
+function cpBtn(pn) { return `<button type="button" class="cpbtn" data-cp="${esc(pn)}" title="Double-click to copy ${esc(pn)}">${CP_SVG}</button>${photoBtns(pn)}`; }
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }
   catch { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.append(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok; }

@@ -11,7 +11,7 @@ window.STATIC_SITE = true;
   const SITE_ID = location.pathname.split('/').filter(Boolean)[0] || 'root';
   const DB_KEY = 'sp-demo-db-v1:' + SITE_ID, KEY_KEY = 'sp-demo-key:' + SITE_ID, USER_KEY = 'sp-demo-user:' + SITE_ID;
   if (/-test$/.test(SITE_ID)) { document.documentElement.classList.add('is-test'); document.title = '[TEST] ' + document.title; }
-  let db = null, IMAGES = {}, fresh = null, KEY = null;
+  let db = null, ILOGIC0 = '', IMAGES = {}, fresh = null, KEY = null;
   const BUNDLES = {}, BLOBS = {};   // BLOBS: path → Blob (for the ZIP export; fetch() of blob: URLs is blocked by the page's rules)   // product id → promise of its loaded drawing pages (img-<ID>.enc)
   async function decryptRaw(file) {
     const r = await fetch(file, { cache: 'no-cache' }); if (!r.ok) throw err(404, 'File not found: ' + file);
@@ -60,7 +60,7 @@ window.STATIC_SITE = true;
       const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       BLOBS[p] = new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }); IMAGES[p] = URL.createObjectURL(BLOBS[p]);
     }
-    fresh = bundle.db;
+    fresh = bundle.db; ILOGIC0 = bundle.ilogic || '';
     // data of this browser (IndexedDB: room for many photos; older browsers' data is moved over from localStorage once)
     let rec = await idb('get').catch(() => null); const old = localStorage.getItem(DB_KEY);
     if (!rec && old) rec = { db: JSON.parse(old), dirty: true };
@@ -92,9 +92,9 @@ window.STATIC_SITE = true;
   let STATE = {};
   const openDb = () => new Promise((ok, ko) => { const r = indexedDB.open('spare-parts-portal', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
   let idbP = null;
-  async function idb(op, val) {
+  async function idb(op, val, key = DB_KEY) {
     const d = await (idbP ||= openDb());
-    return new Promise((ok, ko) => { const t = d.transaction('kv', op === 'get' ? 'readonly' : 'readwrite'), s = t.objectStore('kv'), r = op === 'get' ? s.get(DB_KEY) : s.put(val, DB_KEY); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => ko(t.error || r.error); });
+    return new Promise((ok, ko) => { const t = d.transaction('kv', op === 'get' ? 'readonly' : 'readwrite'), s = t.objectStore('kv'), r = op === 'get' ? s.get(key) : s.put(val, key); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => ko(t.error || r.error); });
   }
   const persist = () => idb('put', { db, dirty: STATE.dirty, keep: STATE.keep, cloudAt: STATE.cloudAt, options: STATE.options })
     .catch(e => { console.warn(e); alert('This browser could not save the last change (storage full?). Publish or export now so nothing is lost.'); });
@@ -397,6 +397,13 @@ window.STATIC_SITE = true;
     if (p === '/api/admin/revlog') { need(u, 'admin.revlog'); return (db.revLog || []).slice().reverse(); }
     if (p === '/api/admin/trash') { need(u, 'admin.drawings'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
     if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin.drawings'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies, by: u.name || u.email }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
+    /* the iLogic rule for part photos: administrators only, stored apart from the data (never published or exported) */
+    if (p.startsWith('/api/admin/ilogic')) {
+      if (u.role !== 'admin') throw err(403, 'Only administrators can see the iLogic rule');
+      const R = window.IlogicRule, K = 'ilogic:' + SITE_ID; let s = await idb('get', undefined, K) || R.start(ILOGIC0);
+      if (M === 'POST') { s = p.endsWith('/use') ? R.use(s, b.id) : R.add(s, b, u.name || u.email); await idb('put', s, K); }
+      return s;
+    }
     if (p === '/api/admin/import/log') { need(u, 'admin.drawings'); return (db.importLog || []).slice().reverse(); }
     /* printed spare-parts list (PDF): cover/back images + the saved page selection per product */
     if ((m = p.match(/^\/api\/catalog-pdf\/(\w+)$/))) {
