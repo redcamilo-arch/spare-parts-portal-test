@@ -1064,7 +1064,8 @@ class PdfPage {
   rect(x, y, w, h, fill) { this.d.push(['r', x, y, w, h, fill]); this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
   line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.d.push(['l', x1, y1, x2, y2, color, width]); this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
   // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
-  image(k, im, box, rot = null, top = false) {
+  // text: words of the original PDF page, written invisibly over its picture → can be searched and copied
+  image(k, im, box, rot = null, top = false, text = null) {
     const iw = rot && rot !== 'half' ? im.h : im.w, ih = rot && rot !== 'half' ? im.w : im.h;
     const s = Math.min(box.w / iw, box.h / ih), dw = iw * s, dh = ih * s, x = box.x + (box.w - dw) / 2, y = top ? box.y + box.h - dh : box.y + (box.h - dh) / 2;
     this.imgs.add(k); this.d.push(['i', k, x, y, dw, dh, rot]);
@@ -1072,6 +1073,14 @@ class PdfPage {
       : rot === 'ccw' ? `0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)}`
       : `${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)}`;
     this.ops.push(`q ${m} cm /Im${k} Do Q`);
+    if (text?.length) {
+      const H = 1000 * im.h / im.w, out = [`q ${m} cm 0.001 0 0 ${(1 / H).toFixed(9)} 0 0 cm 3 Tr`];
+      for (const [s, tx, ty, size, len, ang] of text) {
+        const nat = pdfTextW(s, size, false), a = -ang * Math.PI / 180, c = Math.cos(a), n = Math.sin(a); if (!(size > 0) || !(nat > 0)) continue;
+        out.push(`BT /F1 ${size.toFixed(2)} Tf ${Math.min(900, Math.max(10, len > 0 ? 100 * len / nat : 100)).toFixed(1)} Tz ${c.toFixed(5)} ${n.toFixed(5)} ${(-n).toFixed(5)} ${c.toFixed(5)} ${tx.toFixed(2)} ${(H - ty).toFixed(2)} Tm ${pdfStr(s)} Tj ET`);
+      }
+      this.ops.push(out.join('\n') + ' Q');
+    }
     return { x, y, w: dw, h: dh };
   }
 }
@@ -1133,6 +1142,7 @@ async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
   let out = rows.map(r => ({ ...r, on: !r.extra }));
   if (cfg.layout && !ignoreSaved) {
     const byKey = new Map(rows.map(r => [r.key, r]));
+    cfg.text = Object.fromEntries(cfg.layout.filter(x => (x.key === 'cover' || x.key === 'back') && x.text).map(x => [x.key, x.text]));
     for (const x of cfg.layout) if (x.key.startsWith('page:')) { byKey.set(x.key, { kind: 'page' }); if (x.ref) try { await get(x.ref.asm); } catch { } }   // own pages (a drawing deleted later leaves the page empty)
     out = cfg.layout.filter(x => byKey.has(x.key)).map(x => ({ ...byKey.get(x.key), ...x, pics: (x.pics || []).map(q => ({ ...q })) }));
     rows.forEach((r, i) => {
@@ -1203,13 +1213,13 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   for (const x of plan.rows) if (x.id) for (const i of asm.get(x.id)?.items || []) if (i.subAssembly && i.subAssembly.id !== x.id && !parentOf.has(i.subAssembly.id)) parentOf.set(i.subAssembly.id, x.id);
   const drawImg = async (pg, s, box, top = true) => {
     const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
-    return pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top);
+    return pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top, s.text);
   };
   // ---- landscape interior page (style sheet): structure tree + drawing (left) · red band, number, parts list (right) ----
   const BLUE = '0.15 0.39 0.85', BLUEBG = '0.9 0.94 0.99', GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
   const productName = m.name || product;
   // picture of a drawing page: the drawing of the portal, or the picture chosen for this PDF instead
-  const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [] } : asm.get(x.id)?.sheets?.[x.sheet];
+  const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : asm.get(x.id)?.sheets?.[x.sheet];
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
   const bandR = (pg, BX) => {   // red band over the right column, to the page edge
     const H = pg.h;
@@ -1316,13 +1326,13 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     progress(`Page ${r.page} of ${rows.at(-1).page + rows.at(-1).pages - 1}: ${r.title}`);
     if (r.kind === 'cover' || r.kind === 'back') {
       const k = await loadImg(cfg[r.kind]), im = images[k], pg = im.w > im.h ? new PdfPage(PDF_H, PDF_W) : new PdfPage();
-      pg.image(k, im, { x: 0, y: 0, w: pg.w, h: pg.h });
+      pg.image(k, im, { x: 0, y: 0, w: pg.w, h: pg.h }, null, false, cfg.text?.[r.kind]);
       pages.push(pg);
     } else if (r.kind === 'page') {   // own page: a picture, a drawing of the portal, or a blank page with pictures on it
-      const s = r.image ? { image: r.image } : r.ref ? asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
+      const s = r.image ? { image: r.image, text: r.text } : r.ref ? asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
       const k = s ? await loadImg(s.image) : -1, im = images[k], rv = ((+s?.rotate || 0) % 360 + 360) % 360, side = rv === 90 || rv === 270;
       const pg = (im ? (side ? im.h > im.w : im.w > im.h) : r.land) ? new PdfPage(PDF_H, PDF_W) : new PdfPage();
-      if (im) pg.image(k, im, { x: 10, y: 16, w: pg.w - 20, h: pg.h - 26 }, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : rv === 180 ? 'half' : null);
+      if (im) pg.image(k, im, { x: 10, y: 16, w: pg.w - 20, h: pg.h - 26 }, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : rv === 180 ? 'half' : null, false, s.text);
       pg.text(pg.w - 28, 6, `Page ${r.page}`, { size: 7, color: GREY, align: 'right' });
       pages.push(pg);
     } else if (PDF_STYLE === 'landscape' && (r.kind === 'dwg' || r.kind === 'bom')) {
@@ -1334,7 +1344,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       if (s) {
         const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
         const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w && !r.image ? 'cw' : null;
-        pg.image(k, im, { x: 8, y: 14, w: pg.w - 16, h: pg.h - 22 }, rot);
+        pg.image(k, im, { x: 8, y: 14, w: pg.w - 16, h: pg.h - 22 }, rot, false, s.text);
       }
       pg.text(pg.w / 2, 5, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
       pages.push(pg);
@@ -1396,7 +1406,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     const grp = catalogGroup(rows, r);
     for (const q of grp.flatMap(x => x.pics || [])) {
       const pg = pages[at + q.p]; if (!pg) continue; const k = await loadImg(q.image), w = q.w * pg.w, h = w / q.ar;
-      pg.image(k, images[k], { x: q.x * pg.w, y: pg.h - q.y * pg.h - h, w, h }, { 90: 'cw', 180: 'half', 270: 'ccw' }[q.rot] || null); pg.d.at(-1).placed = true;
+      pg.image(k, images[k], { x: q.x * pg.w, y: pg.h - q.y * pg.h - h, w, h }, { 90: 'cw', 180: 'half', 270: 'ccw' }[q.rot] || null, false, q.text); pg.d.at(-1).placed = true;
     }
     const turn = grp.find(x => x.rot)?.rot || 0; for (const pg of pages.slice(at)) pg.rot = turn;
     n++;
@@ -1480,8 +1490,14 @@ async function pdfPictures(file, one) {
       cv.width = Math.round(vp.width); cv.height = Math.round(vp.height); await pg.render({ canvas: cv, viewport: vp, background: '#fff' }).promise; pg.cleanup(); return cv;
     };
     let want = [1]; if (doc.numPages > 1) { box.remove(); want = await pdfChoose(file.name, doc.numPages, draw, one); document.body.appendChild(box); }
+    // the words on a page and where they are, in 1/1000 of the page width
+    const words = async n => {
+      const pg = await doc.getPage(n), vp = pg.getViewport({ scale: 1 }), k = 1000 / vp.width, r = v => Math.round(v * 100) / 100;
+      return (await pg.getTextContent()).items.filter(t => t.str?.trim()).map(t => { const m = lib.Util.transform(vp.transform, t.transform); return [t.str, r(m[4] * k), r(m[5] * k), r(Math.hypot(m[2], m[3]) * k), r(t.width * k), r(Math.atan2(m[1], m[0]) * 180 / Math.PI)]; });
+    };
     const out = [], name = file.name.replace(/\.pdf$/i, '');
-    for (const n of want) { say(`Page ${out.length + 1} of ${want.length}`); const cv = await draw(n, 3000); out.push({ image: cv.toDataURL('image/jpeg', 0.88), w: cv.width, h: cv.height, name: doc.numPages > 1 ? `${name} p. ${n}` : name }); cv.width = cv.height = 0; }
+    for (const n of want) { say(`Page ${out.length + 1} of ${want.length}`); const cv = await draw(n, 3000); out.push({ text: await words(n).catch(() => []), image: cv.toDataURL('image/jpeg', 0.88), w: cv.width, h: cv.height, name: doc.numPages > 1 ? `${name} p. ${n}` : name }); cv.width = cv.height = 0; }
+    const no = out.filter(p => !p.text.length).length; if (no) toast(`${no} page(s) of “${file.name}” are scanned pictures without text: they cannot be searched`);
     return out;
   } finally { box.remove(); task?.destroy(); }
 }
@@ -1524,7 +1540,8 @@ async function adminCatalogPdf(head) {
   const portalSheet = r => r.image ? null : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet] : r.ref ? plan.asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
   const picOf = r => isCov(r) ? plan.cfg[r.kind] : r.image || portalSheet(r)?.image || null;
   const turnOf = r => catalogGroup(rows, r).find(x => x.rot)?.rot || 0;
-  const strip = () => rows.map(({ key, on, rot, image, title, ref, land, pics }) => ({ key, on, ...(rot ? { rot } : {}), ...(image ? { image } : {}), ...(key.startsWith('page:') ? { title, ref, land } : {}), ...(pics?.length ? { pics } : {}) }));
+  const textOf = r => isCov(r) ? (plan.cfg[r.kind] && plan.cfg.text?.[r.kind]) || null : r.image && r.text?.length ? r.text : null;
+  const strip = () => rows.map(r => ({ r, ...r })).map(({ r, key, on, rot, image, title, ref, land, pics }) => ({ key, on, ...(rot ? { rot } : {}), ...(image ? { image } : {}), ...(textOf(r) ? { text: textOf(r) } : {}), ...(key.startsWith('page:') ? { title, ref, land } : {}), ...(pics?.length ? { pics } : {}) }));
   const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, revisions: !!plan.cfg.revisions };
   const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions });
   const status = t => { if ($('#cpstat')) $('#cpstat').textContent = t; };
@@ -1557,10 +1574,10 @@ async function adminCatalogPdf(head) {
   const flash = key => { const tr = $(`#cptb tr[data-k="${key}"]`); tr?.scrollIntoView({ block: 'center' }); tr?.classList.add('flash'); };
   const insert = (list, i) => { act(() => rows.splice(insertAt(i), 0, ...list)); flash(list[0].key); };
   async function addPages(files, i) {
-    const add = (await filePictures(files)).map(p => ({ key: newKey(), kind: 'page', on: true, title: p.name || 'Page', image: p.image, pics: [] }));
+    const add = (await filePictures(files)).map(p => ({ key: newKey(), kind: 'page', on: true, title: p.name || 'Page', image: p.image, text: p.text, pics: [] }));
     if (add.length && $('#cptb')) { insert(add, i); toast(`${add.length} page(s) added`); }
   }
-  const setCover = async (r, p) => { const x = await api(`/api/admin/catalog-pdf/${plan.m.id}/${r.kind}`, { body: { image: p ? p.image : null } }); plan.cfg[r.kind] = x.image; r.on = !!x.image; render(); changed(); };
+  const setCover = async (r, p) => { const x = await api(`/api/admin/catalog-pdf/${plan.m.id}/${r.kind}`, { body: { image: p ? p.image : null } }); plan.cfg[r.kind] = x.image; (plan.cfg.text ||= {})[r.kind] = p?.text?.length ? p.text : null; r.on = !!x.image; render(); changed(); };
   const rotate = r => { const v = (turnOf(r) + 90) % 360; catalogGroup(rows, r).forEach(x => { x.rot = v; }); };
 
   const render = () => {
@@ -1573,7 +1590,7 @@ async function adminCatalogPdf(head) {
       <td class="num">${pageLabel(r)}</td>
       <td><button type="button" class="cpthumb big ${empty ? 'ph' : ''}" data-${empty ? 'chg' : 'ed'}="${i}" title="${empty ? 'Upload a picture' : 'Open the page: see it, turn it, put pictures on it'}">${pic ? `<img loading="lazy" src="${esc(pic)}" alt="" data-r="${rot}">` : r.kind === 'bom' ? '☰' : r.kind === 'page' ? '▭' : empty ? '+' : '≡'}</button></td>
       <td><span class="badge ${{ dwg: 'b-asm', bom: 'b-part', page: 'b-ok' }[r.kind] || 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sheet ' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
-      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
+      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${textOf(r) ? ' <span class="small muted" title="The text of this page can be searched and copied in the finished PDF">🔍 text</span>' : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
       <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PDF, PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
     }).join('');
@@ -1625,7 +1642,7 @@ async function adminCatalogPdf(head) {
     const a = document.createElement('a'); a.href = href; a.download = `${plan.m.id}-${isCov(r) ? (r.kind === 'cover' ? 'cover' : 'back-cover') : String(r.number || r.title).replace(/[^\w-]+/g, '_')}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
     if (blob) setTimeout(() => URL.revokeObjectURL(href), 4000); toast('Downloaded: ' + a.download);
   };
-  const change = async r => { const p = (await filePictures(await pickFiles(), true))[0]; if (!p) return; try { if (isCov(r)) await setCover(r, p); else { act(() => { r.image = p.image; delete r.ref; }); } } catch (er) { toast(er.message); } };
+  const change = async r => { const p = (await filePictures(await pickFiles(), true))[0]; if (!p) return; try { if (isCov(r)) await setCover(r, p); else { act(() => { r.image = p.image; r.text = p.text; delete r.ref; }); } } catch (er) { toast(er.message); } };
 
   $('#view').onchange = null;
   $('#view').oninput = e => { const t = e.target.dataset?.title; if (t !== undefined && $('#cptb')) { rows[+t].title = e.target.value; changed(); } };
@@ -1640,7 +1657,7 @@ async function adminCatalogPdf(head) {
     if (d.rot) return act(() => rotate(rows[+d.rot]));
     if (d.rm) {
       const r = rows[+d.rm];
-      if (!isCov(r)) return act(() => { if (r.kind === 'dwg') delete r.image; else rows.splice(rows.indexOf(r), 1); });
+      if (!isCov(r)) return act(() => { if (r.kind === 'dwg') { delete r.image; delete r.text; } else rows.splice(rows.indexOf(r), 1); });
       if (confirm(`Remove the picture of the ${r.kind === 'cover' ? 'cover' : 'back cover'}?`)) setCover(r, null).catch(er => toast(er.message)); return;
     }
     const c = d.cp; if (!c) return;
@@ -1649,7 +1666,7 @@ async function adminCatalogPdf(head) {
     if (c === 'all' || c === 'none') act(() => rows.forEach(r => { r.on = c === 'all' && !(isCov(r) && !picOf(r)); }));
     if (c === 'reset' && confirm('Go back to the order of the product structure? Your own pages are kept at the end; pictures on pages and turned pages are kept.')) {
       const style = PDF_STYLE, fresh = await catalogPlan(plan.m.id, { ignoreSaved: true }); PDF_STYLE = style;
-      act(() => { const old = new Map(rows.map(r => [r.key, r])), own = rows.filter(r => r.kind === 'page'), nw = fresh.rows.map(r => { const o = old.get(r.key) || {}; return { ...r, rot: o.rot, image: o.image, pics: o.pics || [] }; }); nw.splice(nw.length - 1, 0, ...own); rows.length = 0; rows.push(...nw); });
+      act(() => { const old = new Map(rows.map(r => [r.key, r])), own = rows.filter(r => r.kind === 'page'), nw = fresh.rows.map(r => { const o = old.get(r.key) || {}; return { ...r, rot: o.rot, image: o.image, text: o.text, pics: o.pics || [] }; }); nw.splice(nw.length - 1, 0, ...own); rows.length = 0; rows.push(...nw); });
     }
     if (c === 'make' || c === 'print') createCatalogPdf(plan.m.id, { plan, ...settings(), print: c === 'print' });
   };
@@ -1695,7 +1712,7 @@ async function adminCatalogPdf(head) {
     const add = box._add = async files => {
       for (const im of await filePictures(files)) {
         const ar = im.w / im.h, w = Math.min(0.4, 0.5 * pg.h * ar / pg.w), n = all().length % 6;
-        const q = { image: im.image, ar, w, x: (1 - w) / 2 + 0.03 * n, y: 0.25 + 0.03 * n, rot: 0, p }; edit(() => { (cur.pics ||= []).push(q); sel = q; });
+        const q = { image: im.image, ...(im.text?.length ? { text: im.text } : {}), ar, w, x: (1 - w) / 2 + 0.03 * n, y: 0.25 + 0.03 * n, rot: 0, p }; edit(() => { (cur.pics ||= []).push(q); sel = q; });
       }
     };
     const del = () => { const x = sel && all().find(a => a.q === sel); if (x) edit(() => { x.r.pics.splice(x.r.pics.indexOf(sel), 1); sel = null; }); };
