@@ -8,6 +8,19 @@
   const err = (status, message) => Object.assign(new Error(message), { status });
 
   // every drawing that belongs to a product: its list + everything reachable from the top through the BOMs
+  /* Catalog PDF pages as saved: order, tick, turn, own pages and pictures. keep(dataUrl) stores a new picture and returns its address */
+  function cleanLayout(list, keep) {
+    if (!Array.isArray(list)) return null;
+    const pic = v => { v = String(v ?? ''); if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(v)) return v.length < 12e6 ? keep(v) : null; return /^\/uploads\/[\w.-]+$/.test(v) ? v : null; };
+    const num = (v, lo, hi, d) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d, turn = v => [90, 180, 270].includes(+v) ? +v : 0;
+    return list.slice(0, 2000).map(x => {
+      const o = { key: String(x.key).slice(0, 120), on: !!x.on }; if (turn(x.rot)) o.rot = turn(x.rot);
+      if (x.image) { const im = pic(x.image); if (im) o.image = im; }
+      if (/^page:\w+$/.test(o.key)) { o.title = String(x.title || 'Page').slice(0, 120); if (x.ref && /^[\w-]+$/.test(x.ref.asm)) o.ref = { asm: String(x.ref.asm), sheet: num(x.ref.sheet, 0, 99, 0) | 0 }; if (x.land) o.land = true; }
+      const pics = (Array.isArray(x.pics) ? x.pics : []).slice(0, 40).map(q => ({ image: pic(q.image), x: num(q.x, -2, 2, 0), y: num(q.y, -2, 2, 0), w: num(q.w, 0.01, 2, 0.3), ar: num(q.ar, 0.02, 50, 1), rot: turn(q.rot), p: num(q.p, 0, 99, 0) | 0 })).filter(q => q.image);
+      if (pics.length) o.pics = pics; return o;
+    });
+  }
   function machineAssemblyIds(db, m) {
     const ids = new Set(m.assemblyIds || []), q = [m.overviewId], seen = new Set();
     while (q.length) {
@@ -217,6 +230,6 @@
     return r;
   }
 
-  const api = { importBom, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
+  const api = { importBom, cleanLayout, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

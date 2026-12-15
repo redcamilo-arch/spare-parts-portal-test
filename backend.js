@@ -408,13 +408,13 @@ window.STATIC_SITE = true;
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)\/(cover|back)$/)) && M === 'POST') {   // new cover / back cover picture
       need(u, 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
-      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
+      if (b.image !== null && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
       mc[m[2]] = b.image; save(); return { image: b.image };
     }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)$/)) && M === 'POST') {
       need(u, 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
-      const layout = b.layout === null ? null : (Array.isArray(b.layout) ? b.layout : []).slice(0, 2000).map(x => ({ key: String(x.key).slice(0, 120), on: !!x.on }));
+      const layout = window.BomImport.cleanLayout(b.layout, v => v);
       db.settings.catalogPdf ??= {};
       db.settings.catalogPdf[mc.id] = { layout, edition: String(b.edition || '').slice(0, 60), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!b.interactive, colored: !!b.colored, revisions: !!b.revisions, savedAt: new Date().toISOString(), savedBy: u.name || u.email };
       save(); return db.settings.catalogPdf[mc.id];

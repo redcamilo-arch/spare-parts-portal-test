@@ -1043,32 +1043,32 @@ function pdfFit(s, size, bold, maxW) {
   return s + '…';
 }
 class PdfPage {
-  constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.imgs = new Set(); this.w = w; this.h = h; this.links = []; }
+  constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.d = []; this.rot = 0; this.imgs = new Set(); this.w = w; this.h = h; this.links = []; }   // d: the same drawing steps for the preview on screen
   // clickable area → another page (fit) or a spot on a page (zoomed): { page: 0-based index, xyz: [left, top, zoom] }
   link(x1, y1, x2, y2, page, xyz = null) { if (page >= 0) this.links.push({ r: [x1, y1, x2, y2], page, xyz }); }
   text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
     s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
     const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
-    this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
+    this.d.push(['t', x, y, s, size, bold, color, w]); this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
   }
-  poly(pts, fill) { this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
+  poly(pts, fill) { this.d.push(['p', pts, fill]); this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
   bubble(cx, cy, r, fill, stroke) {   // like the portal: see-through fill (/GA = 40 %) + solid ring
     const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
     const path = `${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c`;
-    this.ops.push(`q /GA gs ${fill} rg ${path} f Q ${stroke} RG 0.9 w ${path} S`);
+    this.d.push(['b', cx, cy, r, fill, stroke]); this.ops.push(`q /GA gs ${fill} rg ${path} f Q ${stroke} RG 0.9 w ${path} S`);
   }
   circle(cx, cy, r, fill) {
     const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
-    this.ops.push(`${fill} rg ${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c f`);
+    this.d.push(['c', cx, cy, r, fill]); this.ops.push(`${fill} rg ${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c f`);
   }
-  rect(x, y, w, h, fill) { this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
-  line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
+  rect(x, y, w, h, fill) { this.d.push(['r', x, y, w, h, fill]); this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
+  line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.d.push(['l', x1, y1, x2, y2, color, width]); this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
   // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
   image(k, im, box, rot = null, top = false) {
-    const iw = rot ? im.h : im.w, ih = rot ? im.w : im.h;
+    const iw = rot && rot !== 'half' ? im.h : im.w, ih = rot && rot !== 'half' ? im.w : im.h;
     const s = Math.min(box.w / iw, box.h / ih), dw = iw * s, dh = ih * s, x = box.x + (box.w - dw) / 2, y = top ? box.y + box.h - dh : box.y + (box.h - dh) / 2;
-    this.imgs.add(k);
-    const m = rot === 'cw' ? `0 ${pdfNum(-dh)} ${pdfNum(dw)} 0 ${pdfNum(x)} ${pdfNum(y + dh)}`
+    this.imgs.add(k); this.d.push(['i', k, x, y, dw, dh, rot]);
+    const m = rot === 'half' ? `${pdfNum(-dw)} 0 0 ${pdfNum(-dh)} ${pdfNum(x + dw)} ${pdfNum(y + dh)}` : rot === 'cw' ? `0 ${pdfNum(-dh)} ${pdfNum(dw)} 0 ${pdfNum(x)} ${pdfNum(y + dh)}`
       : rot === 'ccw' ? `0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)}`
       : `${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)}`;
     this.ops.push(`q ${m} cm /Im${k} Do Q`);
@@ -1092,7 +1092,7 @@ function pdfBuild(pages, images, title) {
     const content = enc.encode(pg.ops.join('\n'));
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
     const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R /XYZ ${l.xyz ? `${pdfNum(l.xyz[0])} ${pdfNum(l.xyz[1])}` : `0 ${pdfNum(pages[l.page].h)}`} 0] >>`).join(' ');
-    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >> >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
+    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}]${pg.rot ? ` /Rotate ${pg.rot}` : ''} /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >> >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
     write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
   });
   const xref = len;
@@ -1117,7 +1117,7 @@ async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
   const cfg = await api('/api/catalog-pdf/' + m.id), asm = new Map(), rows = [], seen = new Set();
   PDF_STYLE = cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape';
   const get = async id => { if (!asm.has(id)) asm.set(id, await api('/api/assemblies/' + id).catch(() => null)); return asm.get(id); };
-  if (cfg.cover) rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' });
+  rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' });
   rows.push({ key: 'toc', kind: 'toc', title: 'Contents (from the product structure)' });
   const walk = async (id, depth, extra) => {
     if (seen.has(id)) return; seen.add(id);
@@ -1129,18 +1129,22 @@ async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
   };
   await walk(m.overviewId, 0, false);
   for (const x of m.assemblies.filter(x => !seen.has(x.id))) await walk(x.id, 0, true);   // not in the structure: listed, off by default
-  if (cfg.back) rows.push({ key: 'back', kind: 'back', title: 'Back cover' });
+  rows.push({ key: 'back', kind: 'back', title: 'Back cover' });
   let out = rows.map(r => ({ ...r, on: !r.extra }));
   if (cfg.layout && !ignoreSaved) {
     const byKey = new Map(rows.map(r => [r.key, r]));
-    out = cfg.layout.filter(x => byKey.has(x.key)).map(x => ({ ...byKey.get(x.key), on: x.on }));
+    for (const x of cfg.layout) if (x.key.startsWith('page:')) { byKey.set(x.key, { kind: 'page' }); if (x.ref) try { await get(x.ref.asm); } catch { } }   // own pages (a drawing deleted later leaves the page empty)
+    out = cfg.layout.filter(x => byKey.has(x.key)).map(x => ({ ...byKey.get(x.key), ...x, pics: (x.pics || []).map(q => ({ ...q })) }));
     rows.forEach((r, i) => {
       if (out.some(o => o.key === r.key)) return;
+      if (r.kind === 'cover') return out.unshift({ ...r, on: true });
+      if (r.kind === 'back') return out.push({ ...r, on: true });
       // a page that is new since the selection was saved goes right after the page before it in the structure
       const prev = rows.slice(0, i).reverse().find(p => out.some(o => o.key === p.key));
       out.splice(prev ? out.findIndex(o => o.key === prev.key) + 1 : 0, 0, { ...r, on: !r.extra, isNew: true });
     });
   }
+  for (const r of out) if ((r.kind === 'cover' || r.kind === 'back') && !cfg[r.kind]) r.on = false;   // no picture yet
   return { m, cfg, asm, rows: out };
 }
 function catalogPageCount(r, on) {
@@ -1156,6 +1160,8 @@ function catalogPageCount(r, on) {
   if (r.kind === 'toc') return Math.max(1, Math.ceil(catalogTocEntries(on).length / (PDF_STYLE === 'landscape' ? TOC_ROWS_L : TOC_ROWS)));
   return 1;
 }
+/* rows that are printed on the same page: in the landscape style the drawing and its parts list share one */
+const catalogGroup = (rows, r) => PDF_STYLE === 'landscape' && (r.kind === 'dwg' || r.kind === 'bom') ? rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom')) : [r];
 function catalogTocEntries(on) {   // one line per assembly that has a page in the PDF, in PDF order
   const out = [];
   for (const r of on) if ((r.kind === 'dwg' || r.kind === 'bom') && !out.some(e => e.id === r.id)) out.push(r);
@@ -1169,7 +1175,7 @@ function catalogNumber(rows) {     // printed page numbers for the ticked pages
 }
 
 /* ---- draw the PDF ---- */
-async function renderCatalogPdf(plan, edition, progress = () => {}) {
+async function renderCatalogPdf(plan, edition, progress = () => {}, { only = null } = {}) {   // only: preview of one row → { pages, images }
   const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on);
   catalogNumber(plan.rows);
   const firstPage = new Map(); for (const r of rows) if (r.id && !firstPage.has(r.id)) firstPage.set(r.id, r.page);
@@ -1202,6 +1208,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
   // ---- landscape interior page (style sheet): structure tree + drawing (left) · red band, number, parts list (right) ----
   const BLUE = '0.15 0.39 0.85', BLUEBG = '0.9 0.94 0.99', GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
   const productName = m.name || product;
+  // picture of a drawing page: the drawing of the portal, or the picture chosen for this PDF instead
+  const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [] } : asm.get(x.id)?.sheets?.[x.sheet];
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
   const bandR = (pg, BX) => {   // red band over the right column, to the page edge
     const H = pg.h;
@@ -1213,7 +1221,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
   const subsOf = x => [...new Set((x?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
   const spread = async r => {
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
-    const sheets = mine.filter(x => x.kind === 'dwg').map(x => x.sheet), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
+    const sheets = mine.filter(x => x.kind === 'dwg'), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
     // structure: path from the top (open) → this drawing (highlighted) → its sub-assemblies (and theirs, when there is room)
     const path = []; for (let id = r.id, g = 0; id && g < 25 && !path.includes(id); id = parentOf.get(id), g++) path.unshift(id);
     const entries = path.map((id, d) => ({ id, d, cur: id === r.id, open: id !== r.id || subsOf(a).length > 0 }));
@@ -1245,7 +1253,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
       if (entries.length > MAXE) { pg.text(LM + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
 
       // LEFT — the drawing, under the structure
-      const s = sheets.length ? a?.sheets?.[sheets[Math.min(p, sheets.length - 1)]] : null, DT = treeBottom - 10, DB = 24;
+      const s = sheets.length ? sheetOf(sheets[Math.min(p, sheets.length - 1)]) : null, DT = treeBottom - 10, DB = 24;
       const place = s ? await drawImg(pg, s, { x: LM, y: DB, w: BX - 30 - LM, h: DT - DB }) : null;
       if (!s) pg.text((LM + BX - 30) / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
 
@@ -1303,21 +1311,29 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
   };
   let n = 0;
   for (const r of rows) {
+    if (only && r !== only) continue;
+    const at = pages.length;
     progress(`Page ${r.page} of ${rows.at(-1).page + rows.at(-1).pages - 1}: ${r.title}`);
     if (r.kind === 'cover' || r.kind === 'back') {
-      const pg = new PdfPage(), k = await loadImg(r.kind === 'cover' ? cfg.cover : cfg.back);
-      pg.image(k, images[k], { x: 0, y: 0, w: PDF_W, h: PDF_H });
-      if (r.kind === 'cover') pg.text(PDF_W - 62, PDF_H * 0.62, `EDITION ${edition}`, { size: 11, bold: true, color: '1 1 1', align: 'right' });
+      const k = await loadImg(cfg[r.kind]), im = images[k], pg = im.w > im.h ? new PdfPage(PDF_H, PDF_W) : new PdfPage();
+      pg.image(k, im, { x: 0, y: 0, w: pg.w, h: pg.h });
+      pages.push(pg);
+    } else if (r.kind === 'page') {   // own page: a picture, a drawing of the portal, or a blank page with pictures on it
+      const s = r.image ? { image: r.image } : r.ref ? asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
+      const k = s ? await loadImg(s.image) : -1, im = images[k], rv = ((+s?.rotate || 0) % 360 + 360) % 360, side = rv === 90 || rv === 270;
+      const pg = (im ? (side ? im.h > im.w : im.w > im.h) : r.land) ? new PdfPage(PDF_H, PDF_W) : new PdfPage();
+      if (im) pg.image(k, im, { x: 10, y: 16, w: pg.w - 20, h: pg.h - 26 }, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : rv === 180 ? 'half' : null);
+      pg.text(pg.w - 28, 6, `Page ${r.page}`, { size: 7, color: GREY, align: 'right' });
       pages.push(pg);
     } else if (PDF_STYLE === 'landscape' && (r.kind === 'dwg' || r.kind === 'bom')) {
       if (r.pages) await spread(r);
     } else if (r.kind === 'dwg') {
       // drawings are landscape pages that read the right way up when the PDF opens:
       // parts-book scans (portrait, drawing turned) are turned back clockwise; CAD exports (landscape) go in as they are
-      const a = asm.get(r.id), s = a?.sheets?.[r.sheet], pg = new PdfPage(PDF_H, PDF_W);
+      const a = asm.get(r.id), s = sheetOf(r), pg = new PdfPage(PDF_H, PDF_W);
       if (s) {
         const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
-        const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w ? 'cw' : null;
+        const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w && !r.image ? 'cw' : null;
         pg.image(k, im, { x: 8, y: 14, w: pg.w - 16, h: pg.h - 22 }, rot);
       }
       pg.text(pg.w / 2, 5, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
@@ -1376,8 +1392,16 @@ async function renderCatalogPdf(plan, edition, progress = () => {}) {
         pages.push(pg);
       }
     }
+    // pictures placed on the page, and the page turned as a whole
+    const grp = catalogGroup(rows, r);
+    for (const q of grp.flatMap(x => x.pics || [])) {
+      const pg = pages[at + q.p]; if (!pg) continue; const k = await loadImg(q.image), w = q.w * pg.w, h = w / q.ar;
+      pg.image(k, images[k], { x: q.x * pg.w, y: pg.h - q.y * pg.h - h, w, h }, { 90: 'cw', 180: 'half', 270: 'ccw' }[q.rot] || null); pg.d.at(-1).placed = true;
+    }
+    const turn = grp.find(x => x.rot)?.rot || 0; for (const pg of pages.slice(at)) pg.rot = turn;
     n++;
   }
+  if (only) return { pages, images };
   progress('Writing the PDF file…');
   return pdfBuild(pages, images, `${product} spare parts list - edition ${edition}`);
 }
@@ -1387,8 +1411,9 @@ async function createCatalogPdf(machineId, override) {
   const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
   const edition0 = override?.edition, today = new Date().toISOString().slice(0, 10);
   const name = `${String(m.model || m.name).replace(/[^\w-]+/g, '-')}_spare_parts_list_${today}.pdf`;
-  let handle = null;
-  if (window.showSaveFilePicker) {
+  let handle = null, view = null;
+  if (override?.print) { view = window.open('', '_blank'); if (view) { view.document.title = 'Creating the PDF…'; view.document.body.textContent = 'Creating the PDF…'; } }   // new tab blocked: the PDF is downloaded instead
+  else if (window.showSaveFilePicker) {
     try { handle = await window.showSaveFilePicker({ suggestedName: name, id: 'catalog-pdf', startIn: 'documents', types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] }); }
     catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
@@ -1396,105 +1421,271 @@ async function createCatalogPdf(machineId, override) {
   box.innerHTML = '<div><b>Creating catalog PDF…</b><div class="muted small" id="pdfprogt">Collecting drawings and parts lists</div></div>';
   document.body.appendChild(box);
   try {
-    const plan = await catalogPlan(m.id);
+    const plan = override?.plan ? { ...override.plan } : await catalogPlan(m.id);
     if (override?.pageStyle) PDF_STYLE = override.pageStyle;
     plan.interactive = override && 'interactive' in override ? !!override.interactive : !!plan.cfg.interactive;
     plan.revisions = override && 'revisions' in override ? !!override.revisions : !!plan.cfg.revisions;
     plan.colored = plan.interactive && (override && 'colored' in override ? !!override.colored : plan.cfg.colored !== false);
-    if (override?.rows) { const by = new Map(plan.rows.map(r => [r.key, r])); plan.rows = override.rows.filter(r => by.has(r.key)).map(r => ({ ...by.get(r.key), on: r.on })); }
+    if (override?.plan) plan.rows = override.plan.rows.map(r => ({ ...r }));
     const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
     if (!plan.rows.some(r => r.on)) throw new Error('No pages selected');
     const blob = await renderCatalogPdf(plan, edition, t => { const el = $('#pdfprogt'); if (el) el.textContent = t; });
-    if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); toast(`Saved: ${handle.name} (${(blob.size / 1e6).toFixed(1)} MB)`); }
+    if (view) { view.location.href = URL.createObjectURL(blob); toast('The PDF is open in a new tab — print it from there'); }
+    else if (handle) { const w = await handle.createWritable(); await w.write(blob); await w.close(); toast(`Saved: ${handle.name} (${(blob.size / 1e6).toFixed(1)} MB)`); }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast(`Downloaded: ${name} (${(blob.size / 1e6).toFixed(1)} MB)`); }
-  } catch (er) { toast('PDF failed: ' + (er.message || er)); console.error(er); }
+  } catch (er) { view?.close(); toast('PDF failed: ' + (er.message || er)); console.error(er); }
   finally { box.remove(); }
 }
 
-/* ---- Administration › Catalog PDF: choose and order the pages ---- */
+/* ---- pages of the catalog PDF on screen: the same drawing steps as in the PDF file ---- */
+async function pdfPreview(cv, pg, images, width) {
+  const k = width / pg.w, g = cv.getContext('2d'), col = c => `rgb(${c.split(' ').map(v => Math.round(v * 255)).join(',')})`, Y = y => (pg.h - y) * k;
+  cv.width = Math.round(pg.w * k); cv.height = Math.round(pg.h * k); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  for (const c of pg.d) {
+    if (c[0] === 'i') {
+      const [, i, x, y, w, h, rot] = c, im = images[i]; im.bmp ||= await createImageBitmap(new Blob([im.bytes], { type: 'image/jpeg' }));
+      const side = rot === 'cw' || rot === 'ccw', W = (side ? h : w) * k, H = (side ? w : h) * k;
+      g.save(); g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
+    } else if (c[0] === 't') { const [, x, y, t, size, bold, color, w] = c; if (!t) continue; g.fillStyle = col(color); g.font = `${bold ? 'bold ' : ''}${size * k}px Helvetica, Arial, sans-serif`; g.fillText(t, x * k, Y(y), w * k * 1.04 || undefined); }
+    else if (c[0] === 'r') { g.fillStyle = col(c[5]); g.fillRect(c[1] * k, Y(c[2] + c[4]), c[3] * k, c[4] * k); }
+    else if (c[0] === 'l') { g.strokeStyle = col(c[5]); g.lineWidth = Math.max(0.6, c[6] * k); g.beginPath(); g.moveTo(c[1] * k, Y(c[2])); g.lineTo(c[3] * k, Y(c[4])); g.stroke(); }
+    else if (c[0] === 'p') { g.fillStyle = col(c[2]); g.beginPath(); c[1].forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, Y(p[1]))); g.fill(); }
+    else if (c[0] === 'c') { g.beginPath(); g.arc(c[1] * k, Y(c[2]), c[3] * k, 0, 7); g.fillStyle = col(c[4]); g.fill(); }
+    else if (c[0] === 'b') { g.beginPath(); g.arc(c[1] * k, Y(c[2]), c[3] * k, 0, 7); g.globalAlpha = 0.4; g.fillStyle = col(c[4]); g.fill(); g.globalAlpha = 1; g.strokeStyle = col(c[5]); g.lineWidth = 0.9 * k; g.stroke(); }
+  }
+}
+/* picture file → JPEG for a page (max 2400 px) */
+async function pagePicture(file) {
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') throw new Error('PDF files cannot be added yet — save the drawing as PNG or JPG, or copy it and paste it here with Ctrl+V');
+  const src = URL.createObjectURL(file), im = new Image();
+  try {
+    await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error(`“${file.name}” is not a picture (use PNG, JPG or WebP)`)); im.src = src; });
+    const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height);
+    return { image: cv.toDataURL('image/jpeg', 0.9), w: cv.width, h: cv.height, name: file.name.replace(/\.\w+$/, '') };
+  } finally { URL.revokeObjectURL(src); }
+}
+const pickFiles = many => new Promise(ok => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/webp'; i.multiple = !!many; i.onchange = () => ok([...i.files]); i.click(); });
+const picsOf = dt => [...(dt?.files || [])].filter(f => f.type.startsWith('image/') || /\.pdf$/i.test(f.name));
+
+/* ---- Administration › Catalog PDF: the pages of the printed book ---- */
 async function adminCatalogPdf(head) {
-  const mid = (location.hash.match(/[?&]m=(\w+)/) || [])[1] || CATALOG.find(x => x.overviewId).id;
+  const mid = (location.hash.match(/[?&]m=(\w+)/) || [])[1] || CATALOG.find(x => x.overviewId).id, here = location.hash;
   $('#view').innerHTML = `<div class="card">${head}<p class="muted">Reading drawings and structure…</p></div>`;
-  const plan = await catalogPlan(mid), rows = plan.rows;
-  let edition = plan.cfg.edition || '';
-  const kindName = { cover: 'Cover', toc: 'Contents', dwg: 'Drawing', bom: 'Parts list', back: 'Back cover' };
-  const admin = has('admin.settings');
-  const thumbOf = r => r.kind === 'cover' ? plan.cfg.cover : r.kind === 'back' ? plan.cfg.back : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet]?.image : null;
-  const cpPageLabel = r => {
+  const plan = await catalogPlan(mid), rows = plan.rows, undo = [];
+  if (location.hash !== here) return;
+  let edition = plan.cfg.edition || '', saveT = null, saving = null;
+  const kindName = { cover: 'Cover', toc: 'Contents', dwg: 'Drawing', bom: 'Parts list', back: 'Back cover', page: 'Own page' }, isCov = r => r.kind === 'cover' || r.kind === 'back';
+  const portalSheet = r => r.image ? null : r.kind === 'dwg' ? plan.asm.get(r.id)?.sheets?.[r.sheet] : r.ref ? plan.asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
+  const picOf = r => isCov(r) ? plan.cfg[r.kind] : r.image || portalSheet(r)?.image || null;
+  const turnOf = r => catalogGroup(rows, r).find(x => x.rot)?.rot || 0;
+  const strip = () => rows.map(({ key, on, rot, image, title, ref, land, pics }) => ({ key, on, ...(rot ? { rot } : {}), ...(image ? { image } : {}), ...(key.startsWith('page:') ? { title, ref, land } : {}), ...(pics?.length ? { pics } : {}) }));
+  const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, revisions: !!plan.cfg.revisions };
+  const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions });
+  const status = t => { if ($('#cpstat')) $('#cpstat').textContent = t; };
+  // every change is stored by itself, one save after the other
+  const saveNow = () => {
+    clearTimeout(saveT); saveT = null; const body = { layout: strip(), ...settings() };
+    return saving = (saving || Promise.resolve()).then(() => api('/api/admin/catalog-pdf/' + plan.m.id, { body })).then(r => {
+      for (const x of r.layout || []) { const o = rows.find(q => q.key === x.key); if (!o) continue; if (o.image?.startsWith('data:') && x.image) o.image = x.image; if (o.pics?.length && o.pics.length === x.pics?.length) x.pics.forEach((q, i) => { if (o.pics[i].image.startsWith('data:')) o.pics[i].image = q.image; }); }
+      if (!saveT) status('✔ Saved');
+    }).catch(er => { status('⚠ Not saved'); toast('Not saved: ' + er.message); });
+  };
+  const changed = () => { status('Saving…'); clearTimeout(saveT); saveT = setTimeout(saveNow, 500); };
+  const snap = () => { undo.push(rows.map(r => ({ ...r, pics: (r.pics || []).map(q => ({ ...q })) }))); if (undo.length > 40) undo.shift(); };
+  const act = fn => { snap(); fn(); render(); changed(); };
+  const pageLabel = r => {
     if (!r.on) return '<span class="muted">—</span>';
     const g = r.pages ? r : rows.find(x => x.on && x.id === r.id && x.pages) || r;   // landscape: shares the page of its drawing
     const t = g.pages > 1 ? `${g.page}–${g.page + g.pages - 1}` : g.page;
-    return r.pages ? t : `<span class="muted" title="On the same landscape page">${t}</span>`;
+    return r.pages ? t : `<span class="muted" title="On the same page as the line above">${t}</span>`;
   };
+  // a drawing and its parts list that share a page move together
+  const blockAt = i => { let a = i, b = i; if (PDF_STYLE === 'landscape' && rows[i].id) { while (a > 0 && rows[a - 1].id === rows[i].id) a--; while (b < rows.length - 1 && rows[b + 1].id === rows[i].id) b++; } return [a, b]; };
+  const moveTo = (i, j, after) => {
+    const [a, b] = blockAt(i), [c, e] = blockAt(j); if (c === a) return; const n = b - a + 1, at = after ? e + 1 : c;
+    act(() => { const blk = rows.splice(a, n); rows.splice(at > a ? at - n : at, 0, ...blk); });
+  };
+  const step = (i, d) => { const [a, b] = blockAt(i); if (d < 0 ? a > 0 : b < rows.length - 1) moveTo(i, d < 0 ? a - 1 : b + 1, d > 0); };
+  const insertAt = i => i == null ? (rows.at(-1)?.kind === 'back' ? rows.length - 1 : rows.length) : blockAt(i)[1] + 1;
+  const newKey = () => 'page:' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  const flash = key => { const tr = $(`#cptb tr[data-k="${key}"]`); tr?.scrollIntoView({ block: 'center' }); tr?.classList.add('flash'); };
+  const insert = (list, i) => { act(() => rows.splice(insertAt(i), 0, ...list)); flash(list[0].key); };
+  async function addPages(files, i) {
+    const add = []; for (const f of files) try { const p = await pagePicture(f); add.push({ key: newKey(), kind: 'page', on: true, title: p.name || 'Page', image: p.image, pics: [] }); } catch (er) { toast(er.message); }
+    if (add.length) { insert(add, i); toast(`${add.length} page(s) added`); }
+  }
+  const setCover = async (r, f) => { const p = f && await pagePicture(f), x = await api(`/api/admin/catalog-pdf/${plan.m.id}/${r.kind}`, { body: { image: p ? p.image : null } }); plan.cfg[r.kind] = x.image; r.on = !!x.image; render(); changed(); };
+  const rotate = r => { const v = (turnOf(r) + 90) % 360; catalogGroup(rows, r).forEach(x => { x.rot = v; }); };
+
   const render = () => {
     const total = catalogNumber(rows);
-    $('#cptb').innerHTML = rows.map((r, i) => `<tr class="${r.on ? '' : 'off'} ${r.kind === 'dwg' && r.sheet === 0 ? 'grpstart' : ''}" data-i="${i}">
-      <td><input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} title="Include this page"></td>
-      <td class="num">${cpPageLabel(r)}</td>
-      <td>${thumbOf(r) ? `<img class="cpthumb" src="${thumbOf(r)}" alt="">` : `<span class="cpthumb ph">${r.kind === 'bom' ? '☰' : '≡'}</span>`}</td>
-      <td><span class="badge ${r.kind === 'dwg' ? 'b-asm' : r.kind === 'bom' ? 'b-part' : 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sp' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
-      <td style="padding-left:${8 + (r.depth || 0) * 16}px">${esc(r.title)}${(r.kind === 'cover' || r.kind === 'back') ? `<span class="cpimgbtns">${thumbOf(r) ? `<button class="btn sm" data-cpdl="${r.kind}" title="Download the picture used on this page">⬇ Download</button>` : ''}${admin ? `<button class="btn sm" data-cpup="${r.kind}" title="Use another picture for this page (PNG or JPG)">⬆ Upload picture</button>` : ''}</span>` : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}</td>
+    $('#cptb').innerHTML = rows.map((r, i) => {
+      const pic = picOf(r), empty = isCov(r) && !pic, turn = turnOf(r), n = catalogGroup(rows, r).flatMap(x => x.pics || []).length, rot = ((+portalSheet(r)?.rotate || 0) + turn) % 360;
+      const btn = (a, label, title, on = true) => `<button class="btn sm" data-${a} title="${title}" ${on ? '' : 'disabled'}>${label}</button>`;
+      return `<tr class="${r.on ? '' : 'off'} ${r.kind === 'dwg' && r.sheet === 0 ? 'grpstart' : ''}" data-i="${i}" data-k="${esc(r.key)}">
+      <td class="nowrap"><span class="cpgrip" draggable="true" title="Drag to another place">⠿</span> <input type="checkbox" data-on="${i}" ${r.on ? 'checked' : ''} ${empty ? 'disabled' : ''} title="Print this page"></td>
+      <td class="num">${pageLabel(r)}</td>
+      <td><button type="button" class="cpthumb big ${empty ? 'ph' : ''}" data-${empty ? 'chg' : 'ed'}="${i}" title="${empty ? 'Upload a picture' : 'Open the page: see it, turn it, put pictures on it'}">${pic ? `<img loading="lazy" src="${esc(pic)}" alt="" data-r="${rot}">` : r.kind === 'bom' ? '☰' : r.kind === 'page' ? '▭' : empty ? '+' : '≡'}</button></td>
+      <td><span class="badge ${{ dwg: 'b-asm', bom: 'b-part', page: 'b-ok' }[r.kind] || 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sheet ' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
+      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
-      <td class="nowrap"><button class="btn sm" data-mv="${i}" data-d="-1" ${i ? '' : 'disabled'} title="Move up">↑</button><button class="btn sm" data-mv="${i}" data-d="1" ${i < rows.length - 1 ? '' : 'disabled'} title="Move down">↓</button></td></tr>`).join('');
+      <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
+    }).join('');
+    $$('#cptb img[data-r]').forEach(x => { x.style.transform = `rotate(${x.dataset.r}deg)`; });
     $('#cpsum').textContent = `${rows.filter(r => r.on).length} of ${rows.length} items ticked · ${total} PDF pages`;
+    $('[data-cp=undo]').disabled = !undo.length;
   };
+
   $('#view').innerHTML = `<div class="card">${head}
-    <div class="toolbar"><b>${esc(plan.m.name)}</b><span class="muted small">— the pages come from your drawings and the product structure; untick what should not go in, move pages with ↑ ↓</span><span style="flex:1"></span>
+    <div class="toolbar"><select id="cpm" title="Product">${productsSorted(true).filter(x => x.overviewId).map(x => `<option value="${esc(x.id)}" ${x.id === plan.m.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <button class="btn" data-cp="add" title="You can also drop pictures on the list, or paste one with Ctrl+V">＋ Add pages…</button><button class="btn" data-cp="undo">↶ Undo</button>
+      <span id="cpsum" class="muted small"></span><span id="cpstat" class="small muted"></span><span style="flex:1"></span>
+      <button class="btn" data-cp="print" title="Opens the PDF in a new tab, ready to print">🖨 Open / print</button><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
+    <div class="toolbar"><button class="btn sm" data-cp="all">Tick all</button><button class="btn sm" data-cp="none">Untick all</button><button class="btn sm" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
       <label class="small">Interior pages <select id="cpstyle"><option value="landscape" ${PDF_STYLE === 'landscape' ? 'selected' : ''}>Landscape — structure | drawing | parts list</option><option value="portrait" ${PDF_STYLE === 'portrait' ? 'selected' : ''}>Portrait — drawing page + parts list page</option></select></label>
-      <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:110px"></label></div>
-    <div class="toolbar"><button class="btn" data-cp="all">Tick all</button><button class="btn" data-cp="none">Untick all</button><button class="btn" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
-      <span id="cpsum" class="muted small"></span><span style="flex:1"></span>
-      ${admin ? '<button class="btn" data-cp="save">💾 Save selection</button>' : ''}<span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${plan.cfg.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${plan.cfg.interactive && plan.cfg.colored !== false ? 'checked' : ''} ${plan.cfg.interactive ? '' : 'disabled'}> <b>Colored bubbles</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF (next to the part number, REV. column in the parts list and in the contents). Off by default."><input type="checkbox" id="cprev" ${plan.cfg.revisions ? 'checked' : ''}> Revisions</label></span></span><button class="btn pri" data-cp="make">📄 Create catalog PDF</button></div>
-    ${plan.cfg.savedAt ? `<p class="muted small">Selection saved ${esc(plan.cfg.savedAt.slice(0, 16).replace('T', ' '))}${plan.cfg.savedBy ? ' by ' + esc(plan.cfg.savedBy) : ''}. New drawings added to the structure later appear automatically (marked “new”).</p>` : '<p class="muted small">Not saved yet — showing the full product structure.</p>'}
-    <div style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th></th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
+      <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:90px"></label><span style="flex:1"></span>
+      <span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${opts.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${opts.colored ? 'checked' : ''}> <b>Colored bubbles</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF. Off by default."><input type="checkbox" id="cprev" ${opts.revisions ? 'checked' : ''}> Revisions</label></span></span></div>
+    <p class="muted small">Tick the pages to print. Click a small picture to open the page, turn it or put pictures on it. Drag ⠿ to change the order. Everything is saved automatically.</p>
+    <div id="cpwrap" style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th>Print</th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
   render();
-  $('#cped').oninput = e => { edition = e.target.value.trim(); };
-  $('#cpstyle').onchange = e => { PDF_STYLE = e.target.value; render(); };
-  // Colored bubbles only with Interactive — and ticked by default when Interactive is ticked
-  const syncCol = () => { const on = $('#cpint').checked; $('#cpcol').disabled = !on; $('#cpcoll').classList.toggle('off', !on); };
-  $('#cpint').onchange = () => { $('#cpcol').checked = $('#cpint').checked; syncCol(); };
-  syncCol();
-  $('#view').onclick = async e => {
-    const on = e.target.closest('[data-on]'), mv = e.target.closest('[data-mv]'), cp = e.target.closest('[data-cp]');
-    if (on) { rows[+on.dataset.on].on = on.checked; render(); return; }
-    const dl = e.target.closest('[data-cpdl]'), up = e.target.closest('[data-cpup]');
-    if (dl) {   // download the cover / back cover picture
-      const url = dl.dataset.cpdl === 'cover' ? plan.cfg.cover : plan.cfg.back;
-      const ext = (String(url).match(/^data:image\/(\w+)/)?.[1] || String(url).match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1] || 'png').replace('jpeg', 'jpg');
-      let href = url;
-      if (!/^(data|blob):/.test(url)) { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) return toast('Could not read the picture'); href = URL.createObjectURL(await r.blob()); }
-      const a = document.createElement('a'); a.href = href; a.download = `${plan.m.id}-${dl.dataset.cpdl === 'cover' ? 'cover' : 'back-cover'}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
-      if (href !== url) setTimeout(() => URL.revokeObjectURL(href), 4000);
-      toast('Downloaded: ' + a.download); return;
-    }
-    if (up) {   // upload a new cover / back cover picture
-      const which = up.dataset.cpup, inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp';
-      inp.onchange = async () => {
-        const f = inp.files[0]; if (!f) return;
-        try {
-          const src = URL.createObjectURL(f), im = new Image();
-          await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error('Not a picture')); im.src = src; });
-          const k = Math.min(1, 2400 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement('canvas');
-          cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
-          const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(src);
-          const r = await api(`/api/admin/catalog-pdf/${plan.m.id}/${which}`, { body: { image: cv.toDataURL('image/jpeg', 0.9) } });
-          plan.cfg[which] = r.image; render(); toast(which === 'cover' ? 'New cover picture saved' : 'New back cover picture saved');
-        } catch (er) { toast(er.message || 'Upload failed'); }
-      };
-      inp.click(); return;
-    }
-    if (mv) { const i = +mv.dataset.mv, j = i + +mv.dataset.d; if (j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; render(); return; }
-    if (!cp) return;
-    const c = cp.dataset.cp;
-    if (c === 'all' || c === 'none') { rows.forEach(r => r.on = c === 'all'); render(); }
-    if (c === 'reset' && confirm('Go back to the full product structure order? (Not saved until you press Save selection.)')) {
-      const fresh = await catalogPlan(plan.m.id, { ignoreSaved: true });
-      rows.length = 0; rows.push(...fresh.rows); PDF_STYLE = $('#cpstyle').value;
-      render();
-    }
-    if (c === 'save') { await api('/api/admin/catalog-pdf/' + plan.m.id, { body: { layout: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked, revisions: $('#cprev').checked } }); toast('Selection saved'); }
-    if (c === 'make') createCatalogPdf(plan.m.id, { rows: rows.map(r => ({ key: r.key, on: r.on })), edition, pageStyle: PDF_STYLE, interactive: $('#cpint').checked, colored: $('#cpcol').checked, revisions: $('#cprev').checked });
+  $('#cpm').onchange = async e => { const id = e.target.value; if (saveT) await saveNow(); location.hash = '#/admin/cpdf?m=' + id; };
+  $('#cped').oninput = e => { edition = e.target.value.trim(); changed(); };
+  $('#cpstyle').onchange = e => { PDF_STYLE = e.target.value; render(); changed(); };
+  const syncCol = () => { $('#cpcol').disabled = !opts.interactive; $('#cpcoll').classList.toggle('off', !opts.interactive); };   // colours only with Interactive
+  $('#cpint').onchange = e => { opts.interactive = opts.colored = $('#cpcol').checked = e.target.checked; syncCol(); changed(); };
+  $('#cpcol').onchange = e => { opts.colored = e.target.checked; changed(); };
+  $('#cprev').onchange = e => { opts.revisions = e.target.checked; changed(); }; syncCol();
+
+  const addDialog = i => {
+    const seen = new Set(), asms = CATALOG.flatMap(m => [m.overview && { ...m.overview, id: m.overviewId }, ...(m.assemblies || [])]).filter(a => a && !seen.has(a.id) && seen.add(a.id)).map(a => ({ id: a.id, t: `${a.number} rev ${a.rev} — ${a.title}` }));
+    modal(`<form><div class="mh">Add pages</div><div class="mb form">
+      <div class="full"><button type="button" class="btn pri" id="apf">🖼 Pictures from this computer…</button> <span class="muted small">PNG, JPG or WebP — one page per picture</span></div>
+      <div class="full"><button type="button" class="btn" data-bl="">▯ Blank page, portrait</button> <button type="button" class="btn" data-bl="1">▭ Blank page, landscape</button> <span class="muted small">to put several pictures on</span></div>
+      <label class="full">Or a drawing that is already in the portal <input id="apq" list="apl" placeholder="Type a number or a name…" autocomplete="off"><datalist id="apl">${asms.map(a => `<option value="${esc(a.t)}">`).join('')}</datalist></label></div>
+      <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn pri" id="apd">Add drawing</button></div></form>`);
+    const done = () => $('#modal').close(); $('#modal form').onsubmit = e => e.preventDefault();
+    $('#apf').onclick = async () => { const f = await pickFiles(true); done(); addPages(f, i); };
+    $$('#modal [data-bl]').forEach(b => { b.onclick = () => { const p = { key: newKey(), kind: 'page', on: true, title: 'Blank page', land: !!b.dataset.bl, pics: [] }; done(); insert([p], i); openPage(p); }; });
+    $('#apd').onclick = async () => {
+      const a = asms.find(x => x.t === $('#apq').value); if (!a) return toast('Choose a drawing from the list');
+      const d = plan.asm.get(a.id) || await api('/api/assemblies/' + a.id); plan.asm.set(a.id, d); if (!d.sheets?.length) return toast('This assembly has no drawing');
+      done(); insert(d.sheets.map((_, n) => ({ key: newKey(), kind: 'page', on: true, title: `${d.number} ${d.title}${d.sheets.length > 1 ? ' sheet ' + (n + 1) : ''}`, ref: { asm: a.id, sheet: n }, pics: [] })), i);
+    };
   };
+  const savePic = async r => {
+    const url = picOf(r); let href = url, blob = null;
+    if (!/^(data|blob):/.test(url)) { const q = await fetch(url, { credentials: 'same-origin' }); if (!q.ok) return toast('Could not read the picture'); blob = await q.blob(); href = URL.createObjectURL(blob); }
+    const ext = (String(url).match(/^data:image\/(\w+)/)?.[1] || String(url).match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1] || 'png').replace('jpeg', 'jpg');
+    const a = document.createElement('a'); a.href = href; a.download = `${plan.m.id}-${isCov(r) ? (r.kind === 'cover' ? 'cover' : 'back-cover') : String(r.number || r.title).replace(/[^\w-]+/g, '_')}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
+    if (blob) setTimeout(() => URL.revokeObjectURL(href), 4000); toast('Downloaded: ' + a.download);
+  };
+  const change = async r => { const f = (await pickFiles())[0]; if (!f) return; try { if (isCov(r)) await setCover(r, f); else { const p = await pagePicture(f); act(() => { r.image = p.image; delete r.ref; }); } } catch (er) { toast(er.message); } };
+
+  $('#view').onchange = null;
+  $('#view').oninput = e => { const t = e.target.dataset?.title; if (t !== undefined && $('#cptb')) { rows[+t].title = e.target.value; changed(); } };
+  $('#view').onclick = async e => {
+    const on = e.target.closest('[data-on]'); if (on) return act(() => { rows[+on.dataset.on].on = on.checked; });
+    const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+    if (d.mv) return step(+d.mv, +d.d);
+    if (d.ed) return openPage(rows[+d.ed]);
+    if (d.chg) return change(rows[+d.chg]);
+    if (d.dl) return savePic(rows[+d.dl]);
+    if (d.ins) return addDialog(+d.ins);
+    if (d.rot) return act(() => rotate(rows[+d.rot]));
+    if (d.rm) {
+      const r = rows[+d.rm];
+      if (!isCov(r)) return act(() => { if (r.kind === 'dwg') delete r.image; else rows.splice(rows.indexOf(r), 1); });
+      if (confirm(`Remove the picture of the ${r.kind === 'cover' ? 'cover' : 'back cover'}?`)) setCover(r, null).catch(er => toast(er.message)); return;
+    }
+    const c = d.cp; if (!c) return;
+    if (c === 'add') return addDialog(null);
+    if (c === 'undo' && undo.length) { const old = undo.pop(); rows.length = 0; rows.push(...old); for (const r of rows) if (isCov(r) && !plan.cfg[r.kind]) r.on = false; render(); changed(); }
+    if (c === 'all' || c === 'none') act(() => rows.forEach(r => { r.on = c === 'all' && !(isCov(r) && !picOf(r)); }));
+    if (c === 'reset' && confirm('Go back to the order of the product structure? Your own pages are kept at the end; pictures on pages and turned pages are kept.')) {
+      const style = PDF_STYLE, fresh = await catalogPlan(plan.m.id, { ignoreSaved: true }); PDF_STYLE = style;
+      act(() => { const old = new Map(rows.map(r => [r.key, r])), own = rows.filter(r => r.kind === 'page'), nw = fresh.rows.map(r => { const o = old.get(r.key) || {}; return { ...r, rot: o.rot, image: o.image, pics: o.pics || [] }; }); nw.splice(nw.length - 1, 0, ...own); rows.length = 0; rows.push(...nw); });
+    }
+    if (c === 'make' || c === 'print') createCatalogPdf(plan.m.id, { plan, ...settings(), print: c === 'print' });
+  };
+
+  /* drag a line to another place, or drop pictures from the computer between the lines */
+  const wrap = $('#cpwrap'); let dragI = -1;
+  const mark = e => { $$('#cptb .dropb,#cptb .dropa').forEach(x => x.classList.remove('dropb', 'dropa')); const tr = e?.target.closest?.('tr[data-i]'); if (!tr) return null; const q = tr.getBoundingClientRect(), after = e.clientY > q.top + q.height / 2; tr.classList.add(after ? 'dropa' : 'dropb'); return { i: +tr.dataset.i, after }; };
+  wrap.ondragstart = e => { const g = e.target.closest?.('.cpgrip'); if (!g) return e.preventDefault(); dragI = +g.closest('tr').dataset.i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'page'); e.dataTransfer.setDragImage(g.closest('tr'), 10, 10); };
+  wrap.ondragover = e => { e.preventDefault(); mark(e); const q = wrap.getBoundingClientRect(); if (e.clientY < q.top + 50) wrap.scrollTop -= 14; else if (e.clientY > q.bottom - 50) wrap.scrollTop += 14; };
+  wrap.ondragend = () => { mark(); dragI = -1; };
+  wrap.ondrop = e => { e.preventDefault(); const at = mark(e), f = picsOf(e.dataTransfer); mark(); if (f.length) addPages(f, at ? (at.after || !at.i ? at.i : at.i - 1) : null); else if (dragI >= 0 && at) moveTo(dragI, at.i, at.after); dragI = -1; };
+  document.onpaste = e => { if (!$('#cptb')) { document.onpaste = null; return; } if (/INPUT|TEXTAREA/.test(e.target.tagName)) return; const f = picsOf(e.clipboardData); if (!f.length) return; e.preventDefault(); if ($('#pged')) $('#pged')._add(f); else addPages(f, null); };
+
+  /* ---- one page, large: exactly as in the PDF; put pictures on it, move, size and turn them ---- */
+  function openPage(row) {
+    $('#pged')?.remove(); const box = document.createElement('div'); box.id = 'pged'; document.body.appendChild(box);
+    box.innerHTML = `<div class="pgbar"><button class="btn" data-g="prev" title="Page before">‹</button><button class="btn" data-g="next" title="Next page">›</button><b id="pgt"></b><span class="grow"></span>
+      <button class="btn pri" data-g="add">＋ Add picture</button><button class="btn" data-g="turn" title="Turn the whole page 90°">↻ Turn page</button><span class="pgsep"></span><button class="btn" data-g="prot" title="Turn the chosen picture">↻ Picture</button><button class="btn" data-g="pdel" title="Remove the chosen picture (Delete)">🗑 Picture</button><span class="pgsep"></span><button class="btn" data-g="undo">↶ Undo</button><button class="btn" data-g="close">✕ Close</button></div>
+      <div class="pgstage"><div class="pgrot"><canvas></canvas><div class="pglay"></div></div></div><div class="pghint">Add pictures with the button, drop them here or paste with Ctrl+V · drag to move · drag the blue corner to change the size · Delete removes</div>`;
+    let cur = null, p = 0, pg = null, scale = 1, sel = null, job = 0; const undo0 = undo.length, stage = $('.pgstage', box);
+    const stops = () => rows.filter(r => r.on && r.pages).flatMap(r => [...Array(r.pages)].map((_, n) => [r, n]));
+    const all = () => catalogGroup(rows.filter(r => r.on), cur).flatMap(r => (r.pics || []).map(q => ({ r, q }))).filter(x => x.q.p === p);
+    const draw = async () => {
+      const k = ++job, c = cur; catalogNumber(rows); $('#pgt', box).textContent = `Page ${c.page + p} · ${c.title}`;
+      const out = await renderCatalogPdf({ ...plan, rows, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions }, edition || new Date().toISOString().slice(0, 7), () => {}, { only: c }).catch(er => { toast(er.message); });
+      if (k !== job || !out || !box.isConnected) return; pg = out.pages[p]; if (!pg) return;
+      pg.d = pg.d.filter(x => !x.placed);   // placed pictures are shown as movable things instead
+      const side = pg.rot % 180, fw = stage.clientWidth - 40, fh = stage.clientHeight - 40; scale = Math.min(fw / (side ? pg.h : pg.w), fh / (side ? pg.w : pg.h));
+      const cv = document.createElement('canvas'); await pdfPreview(cv, pg, out.images, pg.w * scale * Math.min(2, devicePixelRatio || 1)); if (k !== job) return;
+      const R = $('.pgrot', box); $('canvas', R).replaceWith(cv); R.style.width = cv.style.width = pg.w * scale + 'px'; R.style.height = cv.style.height = pg.h * scale + 'px'; R.style.transform = `translate(-50%,-50%) rotate(${pg.rot}deg)`; layer();
+    };
+    const layer = () => {
+      if (!pg) return; const L = $('.pglay', box); L.innerHTML = '';
+      for (const { q } of all()) {
+        const el = document.createElement('div'), w = q.w * pg.w * scale, h = w / q.ar, side = q.rot % 180; el.className = 'pgpic' + (q === sel ? ' sel' : ''); Object.assign(el.style, { left: q.x * pg.w * scale + 'px', top: q.y * pg.h * scale + 'px', width: w + 'px', height: h + 'px' });
+        const im = new Image(); im.src = q.image; im.draggable = false; Object.assign(im.style, { width: (side ? h : w) + 'px', height: (side ? w : h) + 'px', transform: `translate(-50%,-50%) rotate(${q.rot || 0}deg)` }); el.append(im); if (q === sel) el.append(document.createElement('i')); el._q = q; L.append(el);
+      }
+      $('[data-g=prot]', box).disabled = $('[data-g=pdel]', box).disabled = !sel; $('[data-g=undo]', box).disabled = undo.length <= undo0;
+    };
+    const go = (r, n) => { cur = r; p = n; sel = null; draw(); };
+    const move = d => { const s = stops(), t = s[s.findIndex(([r, n]) => r === cur && n === p) + d]; if (t) go(...t); };
+    const edit = fn => { snap(); fn(); layer(); changed(); };
+    const add = box._add = async files => {
+      for (const f of files) try {
+        const im = await pagePicture(f), ar = im.w / im.h, w = Math.min(0.4, 0.5 * pg.h * ar / pg.w), n = all().length % 6;
+        const q = { image: im.image, ar, w, x: (1 - w) / 2 + 0.03 * n, y: 0.25 + 0.03 * n, rot: 0, p }; edit(() => { (cur.pics ||= []).push(q); sel = q; });
+      } catch (er) { toast(er.message); }
+    };
+    const del = () => { const x = sel && all().find(a => a.q === sel); if (x) edit(() => { x.r.pics.splice(x.r.pics.indexOf(sel), 1); sel = null; }); };
+    const back = () => { if (undo.length <= undo0) return; const key = cur.key, old = undo.pop(); rows.length = 0; rows.push(...old); catalogNumber(rows); changed(); go(rows.find(r => r.key === key), p); };
+    const close = () => { box.remove(); window.removeEventListener('keydown', key, true); window.removeEventListener('resize', draw); if ($('#cptb')) render(); };
+    const key = e => {
+      if (!$('#cptb')) return close(); if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; const k = e.key;
+      if (k === 'Escape') { e.preventDefault(); if (sel) { sel = null; layer(); } else close(); }
+      else if (k === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); back(); }
+      else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); del(); }
+      else if (k.startsWith('Arrow') && sel) { e.preventDefault(); const d = e.shiftKey ? 0.02 : 0.003; edit(() => { sel.x += k === 'ArrowLeft' ? -d : k === 'ArrowRight' ? d : 0; sel.y += k === 'ArrowUp' ? -d : k === 'ArrowDown' ? d : 0; }); }
+      else if (k === 'ArrowLeft' || k === 'PageUp') move(-1); else if (k === 'ArrowRight' || k === 'PageDown') move(1);
+    };
+    window.addEventListener('keydown', key, true); window.addEventListener('resize', draw);
+    box.onclick = async e => {
+      const g = e.target.closest('[data-g]')?.dataset.g; if (!g) return;
+      if (g === 'close') close(); if (g === 'prev') move(-1); if (g === 'next') move(1); if (g === 'pdel') del(); if (g === 'undo') back();
+      if (g === 'add') add(await pickFiles(true)); if (g === 'turn') { snap(); rotate(cur); changed(); draw(); }
+      if (g === 'prot' && sel) edit(() => { const w = sel.w * pg.w, h = w / sel.ar; sel.x += (w - h) / 2 / pg.w; sel.y += (h - w) / 2 / pg.h; sel.w = h / pg.w; sel.ar = 1 / sel.ar; sel.rot = ((sel.rot || 0) + 90) % 360; });
+    };
+    stage.onpointerdown = e => {
+      const el = e.target.closest('.pgpic'); if (!el) { if (sel) { sel = null; layer(); } return; } e.preventDefault();
+      const q = el._q, size = e.target.tagName === 'I', x0 = e.clientX, y0 = e.clientY, o = { ...q }, a = -pg.rot * Math.PI / 180; let moved = false; sel = q; layer(); try { stage.setPointerCapture(e.pointerId); } catch { }
+      stage.onpointermove = v => {
+        const dx = v.clientX - x0, dy = v.clientY - y0; if (!moved) { if (Math.abs(dx) + Math.abs(dy) < 3) return; moved = true; snap(); }
+        const X = (dx * Math.cos(a) - dy * Math.sin(a)) / scale / pg.w, Y = (dx * Math.sin(a) + dy * Math.cos(a)) / scale / pg.h;
+        if (size) q.w = Math.min(1.5, Math.max(0.03, o.w + (X + Y * pg.h * o.ar / pg.w) / 2)); else { q.x = Math.min(0.97, Math.max(0.03 - q.w, o.x + X)); q.y = Math.min(0.97, Math.max(0.03 - q.w * pg.w / q.ar / pg.h, o.y + Y)); } layer();
+      };
+      stage.onpointerup = stage.onpointercancel = () => { stage.onpointermove = stage.onpointerup = stage.onpointercancel = null; if (moved) changed(); };
+    };
+    stage.ondragover = e => e.preventDefault(); stage.ondrop = e => { e.preventDefault(); const f = picsOf(e.dataTransfer); if (f.length) add(f); };
+    if (!row.on) act(() => { row.on = true; });   // a page that was not ticked has no place in the PDF: opening it ticks it
+    catalogNumber(rows); go(row.pages ? row : catalogGroup(rows.filter(r => r.on), row).find(r => r.pages) || row, 0);
+  }
 }
 
 /* =========================================================

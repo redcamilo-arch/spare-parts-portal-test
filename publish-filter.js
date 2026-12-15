@@ -4,7 +4,7 @@
 (function (root, make) { if (typeof module === 'object' && module.exports) module.exports = make(require('./bom-import')); else root.PublishFilter = make(root.BomImport); })(typeof self !== 'undefined' ? self : this, ({ machineAssemblyIds }) => {
 const OPTIONS = [   // [id, label, hint, ticked the first time]
   ['drawings', 'Drawings', 'Drawing pages with their balloons. Without them people only see the parts lists.', true],
-  ['photos', 'Photos', 'Product photos, part pictures and catalog covers.', true],
+  ['photos', 'Photos', 'Product photos, part pictures, catalog covers and own catalog pages.', true],
   ['prices', 'Sales prices', 'List prices and the prices on orders.', true],
   ['costs', 'Costs and margins', 'What you pay for parts and freight.', false],
   ['stock', 'Stock and locations', 'Quantities, locations and suppliers. Without it only “in stock / to order” is shown.', true],
@@ -42,7 +42,8 @@ function filterDb(src, opts) {
     if (db.settings.catalogPdf) for (const id of skip) delete db.settings.catalogPdf[id];
   }
   if (!o.drawings) for (const a of db.assemblies) a.sheets = [];
-  if (!o.photos) { for (const m of db.machines) m.photo = m.cover = m.back = null; for (const p of Object.values(db.parts)) delete p.image; }
+  if (!o.photos) { for (const m of db.machines) m.photo = m.cover = m.back = null; for (const p of Object.values(db.parts)) delete p.image;
+    for (const c of Object.values(db.settings.catalogPdf || {})) if (c.layout) c.layout = c.layout.filter(x => !x.key.startsWith('page:')).map(x => ({ key: x.key, on: x.on, ...(x.rot ? { rot: x.rot } : {}) })); }
   if (!o.customers) { db.customers = []; db.users = db.users.filter(u => !u.customerId); }
   if (!o.orders) { db.orders = []; db.stockMoves = []; }
   for (const p of Object.values(db.parts)) {
