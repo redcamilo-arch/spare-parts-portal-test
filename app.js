@@ -1363,10 +1363,11 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       const sub2 = [plan.revisions ? `Rev. ${r.rev}` : '', p ? '(continued)' : ''].filter(Boolean).join('   ');
       if (sub2) pg.text(BX + 2 + pdfTextW(r.number, 17, true) + 10, H - 98, sub2, { size: 9, color: GREY });
       pg.text(BX + 2, H - 113, a?.title || r.title, { size: 8.5, color: '0.4 0.4 0.42', maxW: BW - 4 });
-      const c = { item: BX + 4, photo: BX + 40, qty: BX + 66, pn: BX + 80, rev: BX + 140, desc: plan.revisions ? BX + 166 : BX + 142, see: BR - 4 }, top = H - 140, rh = 18;
+      const ph = plan.photos !== false, X = BX - (ph ? 0 : 26);   // without photos the columns move left and the description gets the room
+      const c = { item: BX + 4, photo: BX + 40, qty: X + 66, pn: X + 80, rev: X + 140, desc: plan.revisions ? X + 166 : X + 142, see: BR - 4 }, top = H - 140, rh = 18;
       pg.rect(BX, top - 5, BW, 17, '0.93 0.94 0.95');
       pg.text(c.item, top, 'ITEM', { size: 7.5, bold: true });
-      pg.text(c.photo, top, 'PHOTO', { size: 7.5, bold: true, align: 'center' });
+      if (ph) pg.text(c.photo, top, 'PHOTO', { size: 7.5, bold: true, align: 'center' });
       pg.text(c.qty, top, 'QTY', { size: 7.5, bold: true, align: 'center' });
       pg.text(c.pn, top, 'PART NUMBER', { size: 7.5, bold: true });
       if (plan.revisions) pg.text(c.rev, top, 'REV.', { size: 7.5, bold: true });
@@ -1376,7 +1377,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       for (let k = 0; k < list.length; k++) {
         const i = list[k], y = top - 5 - (k + 1) * rh, ty = y + 6.2, sub = i.subAssembly;
         pg.text(c.item, ty, i.pos, { size: 8 });
-        if (i.part?.image) { try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.photo - 13, y: y + 2, w: 26, h: rh - 4 }); } catch {} }
+        if (ph && i.part?.image) { try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.photo - 13, y: y + 2, w: 26, h: rh - 4 }); } catch {} }
         pg.text(c.qty, ty, i.qty, { size: 8, align: 'center' });
         pg.text(c.pn, ty, i.partNo, { size: 8, bold: !!sub });
         if (plan.revisions) pg.text(c.rev, ty, i.rev || '—', { size: 8 });
@@ -1525,6 +1526,7 @@ async function createCatalogPdf(machineId, override) {
     if (override?.pageStyle) PDF_STYLE = override.pageStyle;
     plan.interactive = override && 'interactive' in override ? !!override.interactive : !!plan.cfg.interactive;
     plan.revisions = override && 'revisions' in override ? !!override.revisions : !!plan.cfg.revisions;
+    plan.photos = override && 'photos' in override ? !!override.photos : plan.cfg.photos !== false;
     plan.colored = plan.interactive && (override && 'colored' in override ? !!override.colored : plan.cfg.colored !== false);
     if (override?.plan) plan.rows = override.plan.rows.map(r => ({ ...r }));
     const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
@@ -1632,8 +1634,8 @@ async function adminCatalogPdf(head) {
   const turnOf = r => catalogGroup(rows, r).find(x => x.rot)?.rot || 0;
   const textOf = r => isCov(r) ? (plan.cfg[r.kind] && plan.cfg.text?.[r.kind]) || null : r.image && r.text?.length ? r.text : null;
   const strip = () => rows.map(r => ({ r, ...r })).map(({ r, key, on, rot, image, title, ref, land, pics }) => ({ key, on, ...(rot ? { rot } : {}), ...(image ? { image } : {}), ...(textOf(r) ? { text: textOf(r) } : {}), ...(key.startsWith('page:') ? { title, ref, land } : {}), ...(pics?.length ? { pics } : {}) }));
-  const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, revisions: !!plan.cfg.revisions };
-  const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions });
+  const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, revisions: !!plan.cfg.revisions, photos: plan.cfg.photos !== false };
+  const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions, photos: opts.photos });
   const status = t => { if ($('#cpstat')) $('#cpstat').textContent = t; };
   // every change is stored by itself, one save after the other
   const saveNow = () => {
@@ -1697,17 +1699,18 @@ async function adminCatalogPdf(head) {
     <div class="toolbar"><button class="btn sm" data-cp="all">Tick all</button><button class="btn sm" data-cp="none">Untick all</button><button class="btn sm" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
       <label class="small">Interior pages <select id="cpstyle"><option value="landscape" ${PDF_STYLE === 'landscape' ? 'selected' : ''}>Landscape — structure | drawing | parts list</option><option value="portrait" ${PDF_STYLE === 'portrait' ? 'selected' : ''}>Portrait — drawing page + parts list page</option></select></label>
       <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:90px"></label><span style="flex:1"></span>
-      <span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${opts.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${opts.colored ? 'checked' : ''}> <b>Colored bubbles</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF. Off by default."><input type="checkbox" id="cprev" ${opts.revisions ? 'checked' : ''}> Revisions</label></span></span></div>
+      <span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${opts.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${opts.colored ? 'checked' : ''}> <b>Colored bubbles</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF. Off by default."><input type="checkbox" id="cprev" ${opts.revisions ? 'checked' : ''}> Revisions</label><label id="cpphol" title="Ticked: small part photos in the parts list. Unticked: parts list without photos. Pictures you placed on pages yourself always stay."><input type="checkbox" id="cppho" ${opts.photos ? 'checked' : ''}> Photo column</label></span></span></div>
     <p class="muted small">Tick the pages to print. Click a small picture to open the page, turn it or put pictures on it. Drag ⠿ to change the order. Everything is saved automatically.</p>
     <div id="cpwrap" style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th>Print</th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
   render();
   $('#cpm').onchange = async e => { const id = e.target.value; if (saveT) await saveNow(); location.hash = '#/admin/cpdf?m=' + id; };
   $('#cped').oninput = e => { edition = e.target.value.trim(); changed(); };
-  $('#cpstyle').onchange = e => { PDF_STYLE = e.target.value; render(); changed(); };
-  const syncCol = () => { $('#cpcol').disabled = !opts.interactive; $('#cpcoll').classList.toggle('off', !opts.interactive); };   // colours only with Interactive
+  $('#cpstyle').onchange = e => { PDF_STYLE = e.target.value; render(); syncCol(); changed(); };
+  const syncCol = () => { $('#cpcol').disabled = !opts.interactive; $('#cpcoll').classList.toggle('off', !opts.interactive); $('#cppho').disabled = PDF_STYLE === 'portrait'; $('#cpphol').classList.toggle('off', PDF_STYLE === 'portrait'); };   // colours only with Interactive
   $('#cpint').onchange = e => { opts.interactive = opts.colored = $('#cpcol').checked = e.target.checked; syncCol(); changed(); };
   $('#cpcol').onchange = e => { opts.colored = e.target.checked; changed(); };
-  $('#cprev').onchange = e => { opts.revisions = e.target.checked; changed(); }; syncCol();
+  $('#cprev').onchange = e => { opts.revisions = e.target.checked; changed(); };
+  $('#cppho').onchange = e => { opts.photos = e.target.checked; changed(); }; syncCol();
 
   const addDialog = i => {
     const seen = new Set(), asms = CATALOG.flatMap(m => [m.overview && { ...m.overview, id: m.overviewId }, ...(m.assemblies || [])]).filter(a => a && !seen.has(a.id) && seen.add(a.id)).map(a => ({ id: a.id, t: `${a.number} rev ${a.rev} — ${a.title}` }));
@@ -1781,7 +1784,7 @@ async function adminCatalogPdf(head) {
     const all = () => catalogGroup(rows.filter(r => r.on), cur).flatMap(r => (r.pics || []).map(q => ({ r, q }))).filter(x => x.q.p === p);
     const draw = async () => {
       const k = ++job, c = cur; catalogNumber(rows); $('#pgt', box).textContent = `Page ${c.page + p} · ${c.title}`;
-      const out = await renderCatalogPdf({ ...plan, rows, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions }, edition || new Date().toISOString().slice(0, 7), () => {}, { only: c }).catch(er => { toast(er.message); });
+      const out = await renderCatalogPdf({ ...plan, rows, interactive: opts.interactive, colored: opts.colored, revisions: opts.revisions, photos: opts.photos }, edition || new Date().toISOString().slice(0, 7), () => {}, { only: c }).catch(er => { toast(er.message); });
       if (k !== job || !out || !box.isConnected) return; pg = out.pages[p]; if (!pg) return;
       pg.d = pg.d.filter(x => !x.placed);   // placed pictures are shown as movable things instead
       const side = pg.rot % 180, fw = stage.clientWidth - 40, fh = stage.clientHeight - 40; scale = Math.min(fw / (side ? pg.h : pg.w), fh / (side ? pg.w : pg.h));
