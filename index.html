@@ -2,16 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="app-version" content="v1.35.0">
+<meta name="app-version" content="v1.36.0">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://atzbyhairckmjbeisgrs.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'; worker-src 'self' blob:">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>Spare Parts Portal</title>
-<link rel="stylesheet" href="style.css?v=1.35.0">
+<link rel="stylesheet" href="style.css?v=1.36.0">
 </head>
 <body>
-<div id="ver" title="Catalog PDF: the text of added PDF pages is kept. In the finished catalog it can be searched (Ctrl+F), selected and copied; also on covers, turned pages and PDF pages placed as pictures. Scanned pages without text are reported.">v1.35.0 · 2026-12-15</div>
+<div id="ver" title="Drawings and balloons: OCR recognition button (no AI, runs in the browser) reads the numbers printed on the drawing and places the balloons of the parts list; the title block stays free; numbers not found wait in a red row. New: select area / all, move several balloons together, arrow keys, change drawing and keep or remove the balloons, drawings can be PDF files.">v1.36.0 · 2026-12-15</div>
 <div id="login" class="hidden">
   <form id="login-form" class="login-card">
     <div class="logo">⚙️</div>
@@ -35,12 +35,14 @@
 </div>
 <dialog id="modal"><div id="modal-body"></div></dialog>
 <div id="toast"></div>
-<script src="guard.js?v=1.35.0"></script>
-<script src="rights.js?v=1.35.0"></script>
-<script src="bom-import.js?v=1.35.0"></script>
-<script src="trash.js?v=1.35.0"></script>
-<script src="publish-filter.js?v=1.35.0"></script>
-<script src="backend.js?v=1.35.0"></script>
-<script src="app.js?v=1.35.0"></script>
+<script src="guard.js?v=1.36.0"></script>
+<script src="rights.js?v=1.36.0"></script>
+<script src="balloon-ocr.js?v=1.36.0"></script>
+<script src="balloon-digits.js?v=1.36.0"></script>
+<script src="bom-import.js?v=1.36.0"></script>
+<script src="trash.js?v=1.36.0"></script>
+<script src="publish-filter.js?v=1.36.0"></script>
+<script src="backend.js?v=1.36.0"></script>
+<script src="app.js?v=1.36.0"></script>
 </body>
 </html>

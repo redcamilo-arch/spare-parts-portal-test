@@ -361,27 +361,39 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
   const img = sheet.rotate === 90
     ? `<image href="${esc(sheet.image)}" x="0" y="0" width="${H}" height="${W}" transform="translate(${W},0) rotate(90)"/>`
     : `<image href="${esc(sheet.image)}" x="0" y="0" width="${W}" height="${H}"/>`;
-  const hs = (sheet.hotspots || []).map((h, i) => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}${editMode && editMode.sel === i ? ' picked' : ''}" data-pos="${h.pos}" data-i="${i}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/>${editMode ? `<text text-anchor="middle" dy="4.5">${h.pos}</text>` : ''}</g>`).join('');
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${hs}</svg>
+  const hs = (sheet.hotspots || []).map((h, i) => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}${editMode?.sels?.has(i) ? ' picked' : ''}${h.st ? ' st-' + h.st : ''}" data-pos="${h.pos}" data-i="${i}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/>${editMode ? `<text text-anchor="middle" dy="4.5">${h.pos}</text>` : ''}</g>`).join('');
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${editMode?.zone ? `<g class="ozone"><rect x="${editMode.zone.x * W}" y="${editMode.zone.y * H}" width="${(1 - editMode.zone.x) * W}" height="${(1 - editMode.zone.y) * H}"/><circle data-zc r="9" cx="${editMode.zone.x * W}" cy="${editMode.zone.y * H}"/></g>` : ''}${hs}<rect class="areasel" width="0" height="0"/></svg>
     <div class="zoom noprint"><button data-z="1.3" title="Zoom in">+</button><button data-z="0.77" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button></div>
-    <div class="hint noprint">${editMode ? 'Click drawing: add balloon for the chosen line (hold Shift to stay on the line) · Click a balloon: select it · Drag it: move · Delete key: remove · Ctrl+Z: undo' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
+    <div class="hint noprint">${editMode?.area ? 'Drag on the drawing: select the balloons in the area (Shift: add to the selection) · Drag a selected balloon: move all together · Arrow keys: move a little · Delete: remove · Esc: clear' : editMode ? 'Click drawing: add balloon for the chosen line (hold Shift to stay on the line) · Click a balloon: select it (Shift: several) · Drag it: move · Ctrl+A: all · Delete key: remove · Ctrl+Z: undo' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
   const svg = $('svg', host), vbKey = sheet.image + '|' + W + '|' + H; let vb = editMode && host._vbKey === vbKey && host._vb ? [...host._vb] : [0, 0, W, H];
   const setVB = () => { svg.setAttribute('viewBox', vb.join(' ')); host._vb = vb; host._vbKey = vbKey; }; setVB();
   const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const ox = (r.width * s - vb[2]) / 2, oy = (r.height * s - vb[3]) / 2; return [vb[0] + (cx - r.left) * s - ox, vb[1] + (cy - r.top) * s - oy]; };
   const zoom = (f, cx, cy) => { if (!f) { vb = [0, 0, W, H]; return setVB(); } const r = svg.getBoundingClientRect(); const [px, py] = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2); const nw = Math.min(W * 1.5, Math.max(60, vb[2] / f)); const k = nw / vb[2]; vb = [px - (px - vb[0]) * k, py - (py - vb[1]) * k, nw, vb[3] * k]; setVB(); };
   svg.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
   $$('.zoom button', host).forEach(b => b.onclick = () => zoom(+b.dataset.z));
-  let drag = null, moved = false, bdrag = null;
+  let drag = null, moved = false, bdrag = null, band = null, zdrag = false; const bandEl = $('.areasel', svg);
+  if (editMode?.area) svg.classList.add('areamode');
   svg.addEventListener('pointerdown', e => {
+    if (editMode && e.button) return;
+    if (editMode && e.target.closest('[data-zc]')) { zdrag = true; moved = true; e.preventDefault(); return; }
     const g = editMode && e.target.closest('.hs');
-    if (g) { bdrag = { i: +g.dataset.i, g, x: e.clientX, y: e.clientY }; moved = false; e.preventDefault(); return; }
+    if (g) {
+      const i = +g.dataset.i, ids = editMode.sels.has(i) ? [...editMode.sels] : [i], all = $$('.hs', svg), [px, py] = toSvg(e.clientX, e.clientY), xs = ids.map(k => sheet.hotspots[k].x), ys = ids.map(k => sheet.hotspots[k].y);
+      // the group stops at the edge of the paper, the distances between the balloons never change
+      bdrag = { i, ids, px, py, dx: 0, dy: 0, els: ids.map(k => all[k]), lim: [-Math.min(...xs), 1 - Math.max(...xs), -Math.min(...ys), 1 - Math.max(...ys)], x: e.clientX, y: e.clientY }; moved = false; e.preventDefault(); return;
+    }
+    if (editMode?.area) { const [x, y] = toSvg(e.clientX, e.clientY); band = { x, y, x1: x, y1: y }; moved = true; e.preventDefault(); return; }
     drag = { x: e.clientX, y: e.clientY, vb: [...vb] }; moved = false;
   });
   const onMove = e => {
-    if (bdrag) { if (Math.abs(e.clientX - bdrag.x) + Math.abs(e.clientY - bdrag.y) > 3) moved = true; if (moved) { const [x, y] = toSvg(e.clientX, e.clientY); bdrag.g.setAttribute('transform', `translate(${x},${y})`); } return; }
+    if (bdrag) { if (Math.abs(e.clientX - bdrag.x) + Math.abs(e.clientY - bdrag.y) > 3) moved = true; if (moved) { const b = bdrag, [x, y] = toSvg(e.clientX, e.clientY), cl = (v, a, z) => Math.min(Math.max(v, a), z); b.dx = cl((x - b.px) / W, b.lim[0], b.lim[1]); b.dy = cl((y - b.py) / H, b.lim[2], b.lim[3]); b.ids.forEach((k, n) => { const h = sheet.hotspots[k]; b.els[n].setAttribute('transform', `translate(${(h.x + b.dx) * W},${(h.y + b.dy) * H})`); }); } return; }
+    if (zdrag) { const [x, y] = toSvg(e.clientX, e.clientY), cx = Math.min(W * 0.99, Math.max(0, x)), cy = Math.min(H * 0.99, Math.max(0, y)), [r, c] = $('.ozone', svg).children; r.setAttribute('x', cx); r.setAttribute('y', cy); r.setAttribute('width', W - cx); r.setAttribute('height', H - cy); c.setAttribute('cx', cx); c.setAttribute('cy', cy); return; }
+    if (band) { [band.x1, band.y1] = toSvg(e.clientX, e.clientY); for (const [k, v] of Object.entries({ x: Math.min(band.x, band.x1), y: Math.min(band.y, band.y1), width: Math.abs(band.x1 - band.x), height: Math.abs(band.y1 - band.y) })) bandEl.setAttribute(k, v); return; }
     if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s; if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; svg.classList.add('panning'); } vb = [drag.vb[0] - dx, drag.vb[1] - dy, vb[2], vb[3]]; setVB(); };
   const onUp = e => {
-    if (bdrag) { const b = bdrag; bdrag = null; if (moved) { const [x, y] = toSvg(e.clientX, e.clientY); editMode.move(b.i, +(Math.min(1, Math.max(0, x / W))).toFixed(4), +(Math.min(1, Math.max(0, y / H))).toFixed(4)); } else editMode.select(b.i); moved = true; return; }
+    if (bdrag) { const b = bdrag; bdrag = null; if (moved) editMode.move(b.ids, b.dx, b.dy); else editMode.select([b.i], e.shiftKey); moved = true; return; }
+    if (zdrag) { zdrag = false; const c = $('[data-zc]', svg); return editMode.setZone(c.getAttribute('cx') / W, c.getAttribute('cy') / H); }
+    if (band) { const b = band, x0 = Math.min(b.x, b.x1) / W, x1 = Math.max(b.x, b.x1) / W, y0 = Math.min(b.y, b.y1) / H, y1 = Math.max(b.y, b.y1) / H; band = null; return editMode.select(sheet.hotspots.map((h, i) => h.x >= x0 && h.x <= x1 && h.y >= y0 && h.y <= y1 ? i : -1).filter(i => i >= 0), e.shiftKey, true); }
     drag = null; svg.classList.remove('panning');
   };
   // the editor repaints often: drop the listeners of the previous drawing
@@ -664,55 +676,133 @@ async function adminDrawings(head) {
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
   const sheet = a.sheets?.[si];
   let curPos = a.items[0]?.pos; let hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
-  let pick = -1; const undo = [], saved = JSON.stringify(hs);
+  let sels = new Set(), area = false, zone = null, ocr = null; const undo = [], saved = JSON.stringify(hs), plain = () => hs.map(({ pos, x, y }) => ({ pos, x, y }));
   const change = fn => { undo.push(JSON.stringify(hs)); if (undo.length > 100) undo.shift(); fn(); paint(); };
+  const only = i => { sels = new Set(i < 0 ? [] : [i]); };
   $('#view').innerHTML = `<div class="card">${head}<div class="toolbar">${asmPicker(all, sel)}
     ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
-    <label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloon (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
+    ${sheet ? '<button type="button" class="btn" id="chgdrw" title="Put another drawing in place of this one; you choose whether the balloons stay">⇄ Change drawing…</button>' : ''}<label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button></div>
+    <div class="toolbar">${sheet ? '<button type="button" class="btn ocrbtn" id="ocrgo" title="Reads the numbers printed on the drawing and puts the balloons of the parts list on them. No AI; nothing leaves this computer.">🔎 OCR recognition</button>' : ''}<button type="button" class="btn" id="areab" title="Select balloons with a rectangle and move them together">⬚ Select area</button><button type="button" class="btn" id="selall" title="Ctrl+A">Select all</button><span class="small muted" id="selinfo"></span><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloons (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
+    <div id="ocrbox"></div>
     <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
     <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th title="Revision of the referenced part / assembly drawing. A line links to a sub-assembly only when number + revision match.">Rev.</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
-    <p class="muted small">Balloons were detected automatically when the parts book was imported. Pick a line in the list and click on the drawing to add a balloon (a line can have several — hold Shift to add more without jumping to the next line). Click a balloon to select it, drag to move it, Delete key or 🗑 to remove it, ✖ in the list removes all balloons of that line. Nothing is stored until you press Save. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
+    <p class="muted small"><b>OCR recognition</b> reads the numbers printed on the drawing and places the balloons; you correct the rest. Pick a line in the list and click on the drawing to add a balloon (a line can have several — hold Shift to add more without jumping to the next line). Click a balloon to select it, drag to move it, Delete key or 🗑 to remove it, ✖ in the list removes all balloons of that line. Nothing is stored until you press Save. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
   const paint = () => {
     if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: {
-      sel: pick,
-      add: (x, y, stay) => { if (curPos == null) return; change(() => { hs.push({ pos: curPos, x, y }); pick = hs.length - 1; if (!stay) { const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; } }); },
-      select: i => { pick = i; curPos = hs[i]?.pos ?? curPos; paint(); $(`#hpl tr[data-hpos="${curPos}"]`)?.scrollIntoView({ block: 'nearest' }); },
-      move: (i, x, y) => change(() => { Object.assign(hs[i], { x, y }); pick = i; curPos = hs[i].pos; })
+      sels, area, zone, setZone: (x, y) => { zone = { x, y, w: 1 - x, h: 1 - y, own: true }; paint(); },
+      add: (x, y, stay) => { if (curPos == null) return; change(() => { hs.push({ pos: curPos, x, y }); only(hs.length - 1); if (!stay) { const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; } }); },
+      select: (ids, more, isArea) => {
+        if (!more) sels = new Set(ids); else for (const i of ids) sels.has(i) && !isArea ? sels.delete(i) : sels.add(i);
+        if (ids.length === 1) curPos = hs[ids[0]].pos; paint(); $(`#hpl tr[data-hpos="${curPos}"]`)?.scrollIntoView({ block: 'nearest' }); },
+      move: (ids, dx, dy) => change(() => { for (const i of ids) { const h = hs[i]; h.x = +(h.x + dx).toFixed(4); h.y = +(h.y + dy).toFixed(4); if (ids.length === 1) delete h.st; } if (!ids.every(i => sels.has(i))) sels = new Set(ids); if (ids.length === 1) curPos = hs[ids[0]].pos; })
     } });
     else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
     $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td>${revSelect(i.partNo, lineRevs[i.pos] ?? i.rev ?? '', drawings, `class="lrev" data-pos="${i.pos}"`)}</td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
     highlight(curPos);
-    const dirty = JSON.stringify(hs) !== saved; $('[data-act=hdel]').disabled = pick < 0 || !hs[pick]; $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
+    const dirty = JSON.stringify(hs) !== saved; $('[data-act=hdel]').disabled = !sels.size; $('[data-act=hdel]').textContent = sels.size > 1 ? `🗑 Delete ${sels.size} balloons` : '🗑 Delete balloon'; $('#selinfo').textContent = sels.size > 1 ? `${sels.size} selected — drag one to move all` : ''; $('#areab').classList.toggle('pri', area); ocrPanel(); $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
     $('[data-act=hsave]').textContent = dirty ? 'Save balloons + revisions •' : 'Save balloons + revisions';
   };
-  const delSel = () => { if (pick < 0 || !hs[pick]) return; change(() => { hs.splice(pick, 1); pick = -1; }); };
-  const doUndo = () => { if (!undo.length) return; hs = JSON.parse(undo.pop()); pick = -1; paint(); };
+  const delSel = () => { if (!sels.size) return; change(() => { hs = hs.filter((_, i) => !sels.has(i)); only(-1); }); };
+  /* ---- OCR recognition ---- */
+  const ocrPanel = () => {
+    const n = { check: 0, place: 0 }; for (const h of hs) if (h.st) n[h.st]++;
+    $('#ocrbox').innerHTML = !ocr ? '' : `<div class="ocrres"><b>OCR recognition</b> <span class="od ok"></span>${ocr.sure} read${n.check ? ` <span class="od check"></span>${n.check} to check` : ''}${n.place ? ` <span class="od place"></span>${n.place} not found — waiting on the paper, drag them: <b>${[...new Set(hs.filter(h => h.st === 'place').map(h => h.pos))].join(', ')}</b>` : ''}
+      ${ocr.other.length ? `<span class="muted small">Printed on the drawing but not in the parts list: ${ocr.other.join(', ')}</span>` : ''}<span class="grow"></span>${n.check + n.place ? '<button type="button" class="btn sm" data-o="next">Next to check ›</button>' : ''}<button type="button" class="btn sm" data-o="again" title="The grey area stays free of balloons. Drag its blue corner, then read again.">↻ Read again</button><button type="button" class="btn sm" data-o="hide">✕</button></div>`;
+  };
+  const ocrGo = async replace => {
+    const box = document.createElement('div'); box.id = 'pdfprog'; box.innerHTML = '<div><b>OCR recognition</b><div class="muted small"></div></div>'; document.body.appendChild(box);
+    try {
+      const positions = [...new Set(a.items.map(i => +i.pos).filter(p => p > 0))], r = await ocrRun(sheet, positions, zone?.own ? zone : undefined, t => { $('.small', box).textContent = t; });
+      if (!$('#ocrbox')) return; const have = new Set(replace ? [] : hs.map(h => h.pos)), keep = replace ? [] : hs.map(h => ({ ...h }));
+      const add = r.found.filter(f => !have.has(f.pos)).map(f => ({ pos: f.pos, x: +f.x.toFixed(4), y: +f.y.toFixed(4), ...(f.sure ? {} : { st: 'check' }) })), all = [...keep, ...add], got = new Set(all.map(h => h.pos)), miss = positions.filter(p => !got.has(p)).sort((x, y) => x - y);
+      const spots = BalloonOcr.parking(r.im.g, r.im.W, r.im.H, miss.length, all, r.zone); miss.forEach((p, i) => { if (spots[i]) all.push({ pos: p, x: +spots[i].x.toFixed(4), y: +spots[i].y.toFixed(4), st: 'place' }); });
+      ocr = { sure: add.filter(h => !h.st).length, other: r.other, replace }; zone = { ...r.zone, own: zone?.own }; change(() => { hs = all; only(-1); });
+    } catch (er) { toast('OCR failed: ' + (er.message || er)); console.error(er); } finally { box.remove(); }
+  };
+  const ocrAsk = () => {
+    if (!a.items.length) return toast('This assembly has no parts list yet');
+    if (!hs.length) return ocrGo(true);
+    modal(`<form><div class="mh">OCR recognition</div><div class="mb"><p>This drawing already has ${hs.length} balloons. Nothing is stored until you press Save, and Undo brings everything back.</p></div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn" id="oadd">Only add the missing numbers</button><button type="button" class="btn pri" id="orep">Start again: replace all</button></div></form>`);
+    $('#oadd').onclick = () => { $('#modal').close(); ocrGo(false); }; $('#orep').onclick = () => { $('#modal').close(); ocrGo(true); };
+  };
+  const ocrNext = () => { const l = hs.map((h, i) => h.st ? i : -1).filter(i => i >= 0); if (!l.length) return; const at = l.find(i => i > Math.max(-1, ...sels)) ?? l[0], H = 1000 * (sheet.h / sheet.w), d = $('#draw'); curPos = hs[at].pos; only(at); d._vb = [hs[at].x * 1000 - 200, hs[at].y * H - 200 * H / 1000, 400, 400 * H / 1000]; paint(); };
+  const changeDrawing = async () => {
+    const f = (await pickFiles())[0]; if (!f) return; let p; try { p = await drawingFile(f); } catch (er) { return toast(er.message); } if (!p) return;
+    modal(`<form><div class="mh">Change drawing</div><div class="mb"><p>The new drawing replaces sheet ${si + 1} of ${esc(a.number)}. What happens to the ${hs.length} balloons?</p></div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button type="button" class="btn" id="cdel">Remove the balloons</button><button type="button" class="btn pri" id="ckeep">Keep them in the same place</button></div></form>`);
+    const go = async keep => { $('#modal').close(); try { await api('/api/admin/assemblies/' + a.id, { body: { ...p, replaceSheet: si, sheet: si, hotspots: keep ? plain() : [] } }); CATALOG = await api('/api/catalog'); toast('Drawing changed'); adminDrawings(head); } catch (er) { toast(er.message); } };
+    $('#cdel').onclick = () => go(false); $('#ckeep').onclick = () => go(true);
+  };
+  const doUndo = () => { if (!undo.length) return; hs = JSON.parse(undo.pop()); only(-1); paint(); };
   document.onkeydown = e => {
     if (!$('#hpl')) { document.onkeydown = null; return; }   // left the editor
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); delSel(); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); }
-    else if (e.key === 'Escape') { pick = -1; paint(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); sels = new Set(hs.keys()); paint(); }
+    else if (e.key === 'Escape') { only(-1); paint(); }
+    else if (e.key.startsWith('Arrow') && sels.size) {
+      e.preventDefault(); const d = e.shiftKey ? 0.01 : 0.001, L = [...sels].map(i => hs[i]), X = L.map(h => h.x), Y = L.map(h => h.y);
+      const dx = Math.max(-Math.min(...X), Math.min(1 - Math.max(...X), e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0)), dy = Math.max(-Math.min(...Y), Math.min(1 - Math.max(...Y), e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0));
+      change(() => L.forEach(h => { h.x = +(h.x + dx).toFixed(4); h.y = +(h.y + dy).toFixed(4); if (L.length === 1) delete h.st; }));
+    }
   };
   paint();
   $('#view').oninput = $('#view').onchange = e => { if (e.target.classList.contains('lrev')) lineRevs[e.target.dataset.pos] = e.target.value; };
   $('#asel').onchange = e => { sessionStorage.setItem('editAsm', e.target.value); sessionStorage.removeItem('editSheet'); adminDrawings(head); };
   if ($('#ssel')) $('#ssel').onchange = e => { sessionStorage.setItem('editSheet', e.target.value); adminDrawings(head); };
   $('#aimg').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return; if (f.size > 12e6) return toast('Image too large (max 12 MB)');
-    const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
-    const dim = await new Promise(r => { const im = new Image(); im.onload = () => r({ w: im.naturalWidth, h: im.naturalHeight }); im.src = dataUrl; });
-    await api('/api/admin/assemblies/' + a.id, { body: { image: dataUrl, ...dim } }); sessionStorage.setItem('editSheet', (a.sheets || []).length); toast('Drawing uploaded — now place the balloons'); adminDrawings(head);
+    const f = e.target.files[0]; if (!f) return; let p; try { p = await drawingFile(f); } catch (er) { return toast(er.message); } if (!p) return;
+    await api('/api/admin/assemblies/' + a.id, { body: p }); sessionStorage.setItem('editSheet', (a.sheets || []).length); toast('Drawing uploaded — now place the balloons'); adminDrawings(head);
   };
   $('#view').onclick = async e => {
-    const clr = e.target.closest('[data-clr]'); if (clr) { const p = +clr.dataset.clr; change(() => { hs = hs.filter(h => h.pos !== p); pick = -1; }); return; }
+    const clr = e.target.closest('[data-clr]'); if (clr) { const p = +clr.dataset.clr; change(() => { hs = hs.filter(h => h.pos !== p); only(-1); }); return; }
+    const o = e.target.closest('[data-o]')?.dataset.o; if (o === 'next') return ocrNext(); if (o === 'again') return ocrGo(ocr.replace); if (o === 'hide') { ocr = zone = null; return paint(); }
+    if (e.target.closest('#ocrgo')) return ocrAsk();
+    if (e.target.closest('#chgdrw')) return changeDrawing();
+    if (e.target.closest('#areab')) { area = !area; return paint(); }
+    if (e.target.closest('#selall')) { sels = new Set(hs.keys()); return paint(); }
     if (e.target.closest('[data-act=hdel]')) return delSel();
     if (e.target.closest('[data-act=hundo]')) return doUndo();
-    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved balloon changes?')) { undo.length = 0; hs = JSON.parse(saved); pick = -1; paint(); } return; }
-    const tr = e.target.closest('tr[data-hpos]'); if (tr && !e.target.closest('input')) { curPos = +tr.dataset.hpos; pick = -1; paint(); }
-    if (e.target.closest('[data-act=hsave]')) { await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: hs } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
+    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved balloon changes?')) { undo.length = 0; hs = JSON.parse(saved); ocr = zone = null; only(-1); paint(); } return; }
+    const tr = e.target.closest('tr[data-hpos]'); if (tr && !e.target.closest('input')) { curPos = +tr.dataset.hpos; only(-1); paint(); }
+    if (e.target.closest('[data-act=hsave]')) {
+      const w = hs.filter(h => h.st === 'place').length; if (w && !confirm(`${w} red balloon(s) are still waiting on the paper. Save them where they are? (Cancel: go back and place them)`)) return;
+      await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: plain() } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
     if (e.target.closest('#newrev')) newRevision(a, head);
   };
+}
+
+/* ---- Drawings and balloons: read the numbers printed on the drawing (no AI, public/balloon-ocr.js) ---- */
+async function sheetGray(sheet, width) {   // drawing the right way up as grey values
+  const im = new Image(); await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error('The drawing could not be opened')); im.src = sheet.image; });
+  const turn = sheet.rotate === 90, iw = turn ? im.naturalHeight : im.naturalWidth, ih = turn ? im.naturalWidth : im.naturalHeight, W = iw < 1000 ? 1300 : iw <= 1830 || iw <= width ? iw : width, H = Math.round(W * ih / iw), k = W / iw;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'high';
+  if (turn) { g.translate(W, 0); g.rotate(Math.PI / 2); } g.drawImage(im, 0, 0, im.naturalWidth * k, im.naturalHeight * k);
+  const d = g.getImageData(0, 0, W, H).data, out = new Uint8Array(W * H); for (let i = 0, j = 0; i < out.length; i++, j += 4) out[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+  return { g: out, W, H };
+}
+let ocrFonts = false;
+function ocrAddFonts() {   // digits of common drawing fonts, for drawings in another style than the parts books
+  if (ocrFonts) return; ocrFonts = true; const S = 120, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d', { willReadFrequently: true });
+  for (const f of ['Arial', 'bold Arial', 'Arial Narrow', 'Tahoma', 'Segoe UI', 'Times New Roman', 'Courier New', 'ISOCPEUR', 'RomanS', 'Century Gothic']) for (let d = 0; d < 10; d++) {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); g.fillStyle = '#000'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; const [, b, n] = f.match(/^(bold )?(.*)$/); g.font = `${b || ''}56px "${n}", sans-serif`; g.fillText(d, S / 2, S / 2 + 20);
+    const p = g.getImageData(0, 0, S, S).data, gray = new Uint8Array(S * S); for (let i = 0; i < gray.length; i++) gray[i] = p[i * 4];
+    const c = BalloonOcr.digitCells(gray, S, S, { x: S / 2, y: S / 2, r: 50 }); if (c?.length === 1) BalloonOcr.addPrototype(d, c[0]);
+  }
+}
+async function ocrRun(sheet, positions, zone, say = () => {}) {
+  const pause = () => new Promise(r => setTimeout(r, 40)), score = r => new Set(r.found.filter(f => f.sure).map(f => f.pos)).size, need = Math.max(1, positions.length * 0.75);
+  say('Reading the drawing…'); await pause(); let im = await sheetGray(sheet, 1700), best = BalloonOcr.recognize(im.g, im.W, im.H, positions, { zone });
+  if (score(best) < need) { say('Trying other lettering…'); await pause(); ocrAddFonts(); const r = BalloonOcr.recognize(im.g, im.W, im.H, positions, { zone }); if (score(r) > score(best)) best = r; }
+  if (score(best) < need) { say('Looking for smaller balloons…'); await pause(); const b = await sheetGray(sheet, 2600); if (b.W > im.W * 1.2) { const r = BalloonOcr.recognize(b.g, b.W, b.H, positions, { zone }); if (score(r) > score(best)) { best = r; im = b; } } }
+  return { ...best, im };
+}
+/* drawing file (picture or PDF page) → { image, w, h } */
+async function drawingFile(f) {
+  if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { const p = (await pdfPictures(f, true))[0]; return p && { image: p.image, w: p.w, h: p.h }; }
+  if (f.size > 12e6) throw new Error('Image too large (max 12 MB)');
+  const image = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+  return new Promise((ok, ko) => { const im = new Image(); im.onload = () => ok({ image, w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => ko(new Error('The file is not a picture')); im.src = image; });
 }
 
 /* upload a NEW drawing revision of an assembly — it stays "not linked" until a BOM line references number + rev */

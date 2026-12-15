@@ -409,3 +409,11 @@ label.chk{display:flex;gap:7px;align-items:flex-start;font-weight:normal;margin:
 #pged .pghint{color:#e5e7eb;text-align:center;font-size:13px;padding:6px}
 dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;max-height:58vh;overflow:auto;padding:4px}
 .pp{display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:6px;border:1px solid #e5e7eb;border-radius:6px;padding:8px;cursor:pointer;background:#f3f4f6;min-height:150px}.pp:has(input:checked){border-color:#2563eb;background:#eff6ff}.pp canvas{max-width:100%;max-height:190px;background:#fff;box-shadow:0 1px 4px #0003}
+
+/* Drawings and balloons: OCR recognition, several balloons at once */
+.ocrbtn{border-color:#2563eb;color:#1d4ed8;font-weight:700}.ocrres{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px;padding:8px 12px;margin-bottom:8px}.ocrres .grow{flex:1}
+.od{display:inline-block;width:12px;height:12px;border-radius:50%;background:#16a34a;margin-left:6px}.od.check{background:#f59e0b}.od.place{background:#dc2626}
+.hs.st-check circle{stroke:#b45309!important;fill:#f59e0b!important;fill-opacity:.6!important;stroke-width:2.5}.hs.st-place circle{stroke:#991b1b!important;fill:#ef4444!important;fill-opacity:.75!important;stroke-width:2.5}
+.hs.picked circle{stroke:#1d4ed8!important;stroke-width:4!important}
+.ozone rect{fill:#64748b;fill-opacity:.22;stroke:#475569;stroke-dasharray:6 4;pointer-events:none}.ozone circle{fill:#2563eb;stroke:#fff;stroke-width:2;cursor:nwse-resize}
+.areasel{fill:#2563eb;fill-opacity:.12;stroke:#2563eb;stroke-dasharray:5 3;pointer-events:none}svg.areamode{cursor:crosshair!important}
