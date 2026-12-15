@@ -28,6 +28,7 @@
       ['admin.settings', 'Settings (Catalog PDF pages, covers)'],
       ['admin.revlog', 'Revision log'],
       ['admin.export', 'Export everything (ZIP)'],
+      ['admin.publish', 'Publish: choose what goes online and send it'],
       ['admin.users', 'Users, account types and approving new accounts'],
     ]],
   ];

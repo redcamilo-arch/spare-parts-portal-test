@@ -595,7 +595,7 @@ async function viewAdmin(tab) {
   const tabs = adminTabs();
   tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -2255,6 +2255,36 @@ const dataUrlBytes = u => { const m = String(u).match(/^data:([\w/+.-]+);base64,
 const extOf = mime => ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' })[mime] || 'bin';
 const safeName = s => String(s).replace(/[^\w.-]+/g, '_').slice(0, 80);
 
+/* Administration › Publish — the original is on this computer; choose what the web page gets */
+async function adminPublish(head) {
+  const d = await api('/api/admin/publish'), skip = new Set(d.options.skip);
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">The original stays on this computer. Only what you tick is copied, encrypted and sent to the <b>TEST</b> page; the LIVE page is not changed. Everyone with the access password can read what you publish.</p>
+    <p class="small">${d.last ? `Last published: <b>${fdt(d.last.at)}</b> by ${esc(d.last.by)} — ${esc(d.last.note)}` : 'Not published from this page yet.'}</p>
+    <form id="pubf"><div class="grid2"><div><h3>What to include</h3><div class="expopts">${d.choices.map(([id, l, h]) => `<label><input type="checkbox" name="${id}" ${d.options[id] ? 'checked' : ''}><span><b>${esc(l)}</b><br><span class="muted small">${esc(h)}</span></span></label>`).join('')}</div></div>
+      <div><h3>Products</h3><p class="small"><a href="#" data-all="1">All</a> · <a href="#" data-all="0">None</a></p><div class="expopts pubprod">${d.products.map(p => `<label><input type="checkbox" data-prod="${esc(p.id)}" ${skip.has(p.id) ? '' : 'checked'}><span>${esc(p.name)} <span class="muted small">${esc(p.series)}</span></span></label>`).join('')}</div></div></div>
+      <h3>This will go online</h3><p id="pubsum" class="small">…</p>
+      <label>Note <input name="note" maxlength="200" placeholder="What is new? (optional)" style="width:min(420px,100%)"></label>
+      <p class="muted small">Publishing replaces the online data, including changes people made on the page in their own browser. Unticking something removes it from the page, but earlier encrypted versions stay in the page's history.</p>
+      <div class="row"><button class="btn pri" id="pubgo" ${d.connected && !d.busy ? '' : 'disabled'}>☁ Publish to TEST</button><span id="pubmsg" class="small">${d.connected ? (d.busy ? 'A publication is running…' : '') : 'This computer is not connected to the web page yet.'}</span></div></form></div>`;
+  const f = $('#pubf'); let n = 0, sum = null;
+  const opts = () => ({ ...Object.fromEntries(d.choices.map(([id]) => [id, f.elements[id].checked])), skip: $$('[data-prod]').filter(x => !x.checked).map(x => x.dataset.prod) });
+  const preview = async () => {
+    if (!f.elements.customers.checked) f.elements.orders.checked = false;
+    f.elements.orders.disabled = !f.elements.customers.checked;
+    const k = ++n, s = await api('/api/admin/publish/preview', { body: { options: opts() } }).catch(er => { toast(er.message); }); if (k !== n || !s || !f.isConnected) return; sum = s;
+    const no = d.choices.filter(([id]) => !f.elements[id].checked).map(c => c[1].toLowerCase());
+    $('#pubsum').innerHTML = `<b>${s.products}</b> products · <b>${s.drawings}</b> drawing pages · <b>${s.assemblies}</b> parts lists · <b>${s.parts}</b> parts · <b>${s.pictures}</b> pictures · <b>${s.customers}</b> customers · <b>${s.orders}</b> orders · <b>${s.accounts}</b> accounts<br><span class="muted">Stays on this computer: ${esc(no.join(', ') || 'nothing')}</span>`;
+  };
+  f.onchange = e => { if (e.target.name !== 'note') preview(); };
+  f.onclick = e => { const a = e.target.closest('[data-all]'); if (!a) return; e.preventDefault(); $$('[data-prod]').forEach(x => { x.checked = a.dataset.all === '1'; }); preview(); };
+  f.onsubmit = async e => { e.preventDefault(); if (!sum) return;
+    if (!confirm(`Publish ${sum.products} products, ${sum.customers} customers and ${sum.orders} orders to the TEST page?`)) return;
+    const btn = $('#pubgo'), body = { options: opts(), note: f.elements.note.value }; btn.disabled = true; $('#pubmsg').textContent = 'Saving a backup, encrypting and sending… keep this page open.';
+    try { await api('/api/admin/publish/run', { body }); toast('Published — online in 1–2 minutes'); if (f.isConnected) adminPublish(head); }
+    catch (er) { if (f.isConnected) { btn.disabled = false; $('#pubmsg').textContent = er.message; } else toast(er.message); } };
+  preview();
+}
 async function adminExport(head) {
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">Downloads <b>all the portal's information</b> as one ZIP file on this computer — a backup, and the way to move the data to another place (for example the online database). Nothing is sent anywhere.</p>
@@ -2383,7 +2413,7 @@ function adminTabs() {
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
     ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
-    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')]].filter(t => t[2]);
+    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !window.LocalAPI]].filter(t => t[2]);
 }
 const STATUS = { pending: ['Waiting for approval', 'b-warn'], active: ['Active', 'b-ok'], blocked: ['Blocked', 'b-bad'] };
 const stBadge = s => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;

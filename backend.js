@@ -61,7 +61,9 @@ window.STATIC_SITE = true;
       BLOBS[p] = new Blob([bin], { type: MIMES[p.split('.').pop()] || 'image/png' }); IMAGES[p] = URL.createObjectURL(BLOBS[p]);
     }
     fresh = bundle.db;
-    const saved = localStorage.getItem(DB_KEY);
+    let saved = localStorage.getItem(DB_KEY);
+    // published from the original: every new publication replaces what this browser had saved
+    if (saved && fresh.published) { let at = null; try { at = JSON.parse(saved).published?.at; } catch {} if (at !== fresh.published.at) { localStorage.removeItem(DB_KEY); saved = null; } }
     db = saved ? JSON.parse(saved) : structuredClone(fresh);
     // a new version keeps the data entered in this browser (only "Reset demo data" goes back to the original)
     if (saved && db.builtAt !== fresh.builtAt) db.builtAt = fresh.builtAt;   // (no extra copy: browser storage is small)
@@ -113,11 +115,13 @@ window.STATIC_SITE = true;
 
   /* ---------- business logic (mirror of server.js) ---------- */
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const has = (u, r) => window.Rights.has(db, u, r), isCust = u => window.Rights.isCustomerUser(db, u);
+  // published without prices / costs / stock: nobody online gets those columns (the numbers are not in the file either)
+  const off = r => !!fresh?.published?.hidden?.includes(r);
+  const has = (u, r) => !off(r) && window.Rights.has(db, u, r), isCust = u => window.Rights.isCustomerUser(db, u);
   const me = () => db.users.find(u => u.id === sessionStorage.getItem(USER_KEY) && u.status === 'active' && u.active !== false);
   const rolesView = () => db.roles.slice().sort((a, b) => (a.sort || 0) - (b.sort || 0)).map(r => ({ ...r, members: db.users.filter(x => x.role === r.id).map(x => ({ id: x.id, name: x.name, email: x.email, status: x.status, customerName: db.customers.find(c => c.id === x.customerId)?.name || '' })) }));
   const custOf = u => db.customers.find(c => c.id === u.customerId);
-  const publicUser = u => ({ id: u.id, email: u.email, name: u.name, role: u.role, roleName: window.Rights.roleOf(db, u)?.name || '', isCustomer: isCust(u), rights: window.Rights.rightsOf(db, u),
+  const publicUser = u => ({ id: u.id, email: u.email, name: u.name, role: u.role, roleName: window.Rights.roleOf(db, u)?.name || '', isCustomer: isCust(u), rights: window.Rights.rightsOf(db, u).filter(r => !off(r)),
     status: u.status, company: u.company || '', phone: u.phone || '', message: u.message || '', createdAt: u.createdAt || null, approvedAt: u.approvedAt || null,
     customerId: u.customerId, customerName: db.customers.find(c => c.id === u.customerId)?.name, active: u.active });
   const img = p => IMAGES[p.replace(/^\/catalog\//, '')] || p;
