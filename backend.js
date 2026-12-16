@@ -470,6 +470,7 @@ window.STATIC_SITE = true;
         if (a.sheets?.[ri]) a.sheets[ri] = { ...sheet, sheetNo: a.sheets[ri].sheetNo, hotspots: a.sheets[ri].hotspots }; else (a.sheets ||= []).push(sheet);
       }
       if (Array.isArray(b.hotspots) && a.sheets?.[si]) a.sheets[si].hotspots = b.hotspots.map(h => ({ pos: +h.pos, x: +h.x, y: +h.y }));
+      if ('crop' in b && a.sheets?.[si]) { const c = window.CatalogDesign.cropClean(b.crop); if (c) a.sheets[si].crop = c; else delete a.sheets[si].crop; }
       if (b.lineRevs && typeof b.lineRevs === 'object') { for (const i of a.items) if (String(i.pos) in b.lineRevs) i.rev = fmtRev(String(b.lineRevs[i.pos]).trim()); linkAssemblies(); }
       save(); return a;
     }

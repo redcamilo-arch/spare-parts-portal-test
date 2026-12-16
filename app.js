@@ -362,20 +362,31 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
     ? `<image href="${esc(sheet.image)}" x="0" y="0" width="${H}" height="${W}" transform="translate(${W},0) rotate(90)"/>`
     : `<image href="${esc(sheet.image)}" x="0" y="0" width="${W}" height="${H}"/>`;
   const hs = (sheet.hotspots || []).map((h, i) => `<g class="hs${asmPos.has(h.pos) ? ' asm' : ''}${editMode?.sels?.has(i) ? ' picked' : ''}${h.st ? ' st-' + h.st : ''}" data-pos="${h.pos}" data-i="${i}" transform="translate(${h.x * W},${h.y * H})"><circle r="11"/>${editMode ? `<text text-anchor="middle" dy="4.5">${h.pos}</text>` : ''}</g>`).join('');
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${editMode?.zone ? `<g class="ozone"><rect x="${editMode.zone.x * W}" y="${editMode.zone.y * H}" width="${(1 - editMode.zone.x) * W}" height="${(1 - editMode.zone.y) * H}"/><circle data-zc r="9" cx="${editMode.zone.x * W}" cy="${editMode.zone.y * H}"/></g>` : ''}${hs}<rect class="areasel" width="0" height="0"/></svg>
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="#fff"/>${img}${editMode?.zone ? `<g class="ozone"><rect x="${editMode.zone.x * W}" y="${editMode.zone.y * H}" width="${(1 - editMode.zone.x) * W}" height="${(1 - editMode.zone.y) * H}"/><circle data-zc r="9" cx="${editMode.zone.x * W}" cy="${editMode.zone.y * H}"/></g>` : ''}${hs}${editMode?.crop ? `<g class="crop"><path class="wht"/><path class="out"/><rect class="blue"/><rect class="red"/>${['n', 's', 'w', 'e'].map(k => `<line class="ln" data-ch="${k}"/>`).join('')}${['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'].map(k => `<rect class="gr" data-ch="${k}" width="12" height="12"/>`).join('')}</g>` : ''}<rect class="areasel" width="0" height="0"/></svg>
     <div class="zoom noprint"><button data-z="1.3" title="Zoom in">+</button><button data-z="0.77" title="Zoom out">−</button><button data-z="0" title="Fit">⤢</button></div>
     <div class="hint noprint">${editMode?.area ? 'Drag on the drawing: select the balloons in the area (Shift: add to the selection) · Drag a selected balloon: move all together · Arrow keys: move a little · Delete: remove · Esc: clear' : editMode ? 'Click drawing: add balloon for the chosen line (hold Shift to stay on the line) · Click a balloon: select it (Shift: several) · Drag it: move · Ctrl+A: all · Delete key: remove · Ctrl+Z: undo' : 'Scroll: zoom · Drag: pan · Click a balloon: <span class="lg-part">●</span> part = select it · <span class="lg-asm">●</span> assembly = open its drawing'}</div>`;
-  const svg = $('svg', host), vbKey = sheet.image + '|' + W + '|' + H; let vb = editMode && host._vbKey === vbKey && host._vb ? [...host._vb] : [0, 0, W, H];
+  const svg = $('svg', host), vbKey = sheet.image + '|' + W + '|' + H; const cropView = () => { const b = CatalogDesign.cropPage(editMode.crop, W, H), x0 = Math.min(0, b.x * W - 8), y0 = Math.min(0, b.y * H - 8); return [x0, y0, Math.max(W, (b.x + b.w) * W + 8) - x0, Math.max(H, (b.y + b.h) * H + 8) - y0]; };
+  let vb = editMode && host._vbKey === vbKey && host._vb ? [...host._vb] : editMode?.crop ? cropView() : [0, 0, W, H];
+  const cropDraw = c => {   // red = round the object, blue = red + frame = the page in the PDF; what stays white or is cut off is shown pale
+    const g = $('.crop', svg), b = CatalogDesign.cropPage(c, W, H), at = (el, o) => { for (const k in o) el.setAttribute(k, o[k]); }, r = { x: c.x * W, y: c.y * H, width: c.w * W, height: c.h * H }, p = { x: b.x * W, y: b.y * H, width: b.w * W, height: b.h * H };
+    const P = q => `M${q.x} ${q.y}h${q.width}v${q.height}h${-q.width}z`, X = [r.x, r.x + r.width / 2, r.x + r.width], Y = [r.y, r.y + r.height / 2, r.y + r.height];
+    at($('.red', g), r); at($('.blue', g), p); $('.out', g).setAttribute('d', P({ x: -3 * W, y: -3 * H, width: 7 * W, height: 7 * H }) + P(p));
+    $('.wht', g).setAttribute('d', P(p) + P(r) + (c.clean ? c.hide : []).map(h => { const x = Math.max(c.x, h.x), y = Math.max(c.y, h.y), w = Math.min(c.x + c.w, h.x + h.w) - x, k = Math.min(c.y + c.h, h.y + h.h) - y; return w > 0 && k > 0 ? P({ x: x * W, y: y * H, width: w * W, height: k * H }) : ''; }).join(''));
+    for (const l of $$('.ln', g)) { const k = l.dataset.ch; at(l, k === 'n' || k === 's' ? { x1: X[0], x2: X[2], y1: Y[k === 'n' ? 0 : 2], y2: Y[k === 'n' ? 0 : 2] } : { x1: X[k === 'w' ? 0 : 2], x2: X[k === 'w' ? 0 : 2], y1: Y[0], y2: Y[2] }); }
+    for (const l of $$('.gr', g)) { const k = l.dataset.ch; at(l, { x: X[/w/.test(k) ? 0 : /e/.test(k) ? 2 : 1] - 6, y: Y[/n/.test(k) ? 0 : /s/.test(k) ? 2 : 1] - 6 }); }
+  };
+  if (editMode?.crop) cropDraw(editMode.crop);
   const setVB = () => { svg.setAttribute('viewBox', vb.join(' ')); host._vb = vb; host._vbKey = vbKey; }; setVB();
   const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const ox = (r.width * s - vb[2]) / 2, oy = (r.height * s - vb[3]) / 2; return [vb[0] + (cx - r.left) * s - ox, vb[1] + (cy - r.top) * s - oy]; };
-  const zoom = (f, cx, cy) => { if (!f) { vb = [0, 0, W, H]; return setVB(); } const r = svg.getBoundingClientRect(); const [px, py] = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2); const nw = Math.min(W * 1.5, Math.max(60, vb[2] / f)); const k = nw / vb[2]; vb = [px - (px - vb[0]) * k, py - (py - vb[1]) * k, nw, vb[3] * k]; setVB(); };
+  const zoom = (f, cx, cy) => { if (!f) { vb = editMode?.crop ? cropView() : [0, 0, W, H]; return setVB(); } const r = svg.getBoundingClientRect(); const [px, py] = toSvg(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2); const nw = Math.min(W * 1.5, Math.max(60, vb[2] / f)); const k = nw / vb[2]; vb = [px - (px - vb[0]) * k, py - (py - vb[1]) * k, nw, vb[3] * k]; setVB(); };
   svg.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX, e.clientY); }, { passive: false });
   $$('.zoom button', host).forEach(b => b.onclick = () => zoom(+b.dataset.z));
-  let drag = null, moved = false, bdrag = null, band = null, zdrag = false; const bandEl = $('.areasel', svg);
+  let drag = null, moved = false, bdrag = null, band = null, zdrag = false, cdrag = null; const bandEl = $('.areasel', svg);
   if (editMode?.area) svg.classList.add('areamode');
   svg.addEventListener('pointerdown', e => {
     if (editMode && e.button) return;
     if (editMode && e.target.closest('[data-zc]')) { zdrag = true; moved = true; e.preventDefault(); return; }
+    const ch = editMode?.crop && e.target.closest('[data-ch]'); if (ch) { const [x, y] = toSvg(e.clientX, e.clientY); cdrag = { k: ch.dataset.ch, x, y, c: { ...editMode.crop }, n: null }; moved = true; e.preventDefault(); return; }
     const g = editMode && e.target.closest('.hs');
     if (g) {
       const i = +g.dataset.i, ids = editMode.sels.has(i) ? [...editMode.sels] : [i], all = $$('.hs', svg), [px, py] = toSvg(e.clientX, e.clientY), xs = ids.map(k => sheet.hotspots[k].x), ys = ids.map(k => sheet.hotspots[k].y);
@@ -387,11 +398,17 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
   });
   const onMove = e => {
     if (bdrag) { if (Math.abs(e.clientX - bdrag.x) + Math.abs(e.clientY - bdrag.y) > 3) moved = true; if (moved) { const b = bdrag, [x, y] = toSvg(e.clientX, e.clientY), cl = (v, a, z) => Math.min(Math.max(v, a), z); b.dx = cl((x - b.px) / W, b.lim[0], b.lim[1]); b.dy = cl((y - b.py) / H, b.lim[2], b.lim[3]); b.ids.forEach((k, n) => { const h = sheet.hotspots[k]; b.els[n].setAttribute('transform', `translate(${(h.x + b.dx) * W},${(h.y + b.dy) * H})`); }); } return; }
+    if (cdrag) {
+      const { k, c } = cdrag, [x, y] = toSvg(e.clientX, e.clientY), dx = (x - cdrag.x) / W, dy = (y - cdrag.y) / H, cl = (v, a, z) => Math.min(Math.max(v, a), z), m = 0.04; let x0 = c.x, y0 = c.y, x1 = c.x + c.w, y1 = c.y + c.h;
+      if (/w/.test(k)) x0 = cl(x0 + dx, 0, x1 - m); if (/e/.test(k)) x1 = cl(x1 + dx, x0 + m, 1); if (/n/.test(k)) y0 = cl(y0 + dy, 0, y1 - m); if (/s/.test(k)) y1 = cl(y1 + dy, y0 + m, 1);
+      cdrag.n = { x: +x0.toFixed(4), y: +y0.toFixed(4), w: +(x1 - x0).toFixed(4), h: +(y1 - y0).toFixed(4) }; return cropDraw({ ...c, ...cdrag.n });
+    }
     if (zdrag) { const [x, y] = toSvg(e.clientX, e.clientY), cx = Math.min(W * 0.99, Math.max(0, x)), cy = Math.min(H * 0.99, Math.max(0, y)), [r, c] = $('.ozone', svg).children; r.setAttribute('x', cx); r.setAttribute('y', cy); r.setAttribute('width', W - cx); r.setAttribute('height', H - cy); c.setAttribute('cx', cx); c.setAttribute('cy', cy); return; }
     if (band) { [band.x1, band.y1] = toSvg(e.clientX, e.clientY); for (const [k, v] of Object.entries({ x: Math.min(band.x, band.x1), y: Math.min(band.y, band.y1), width: Math.abs(band.x1 - band.x), height: Math.abs(band.y1 - band.y) })) bandEl.setAttribute(k, v); return; }
     if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb[2] / r.width, vb[3] / r.height); const dx = (e.clientX - drag.x) * s, dy = (e.clientY - drag.y) * s; if (Math.abs(dx) + Math.abs(dy) > 3) { moved = true; svg.classList.add('panning'); } vb = [drag.vb[0] - dx, drag.vb[1] - dy, vb[2], vb[3]]; setVB(); };
   const onUp = e => {
     if (bdrag) { const b = bdrag; bdrag = null; if (moved) editMode.move(b.ids, b.dx, b.dy); else editMode.select([b.i], e.shiftKey); moved = true; return; }
+    if (cdrag) { const n = cdrag.n; cdrag = null; if (n) editMode.setCrop(n); return; }
     if (zdrag) { zdrag = false; const c = $('[data-zc]', svg); return editMode.setZone(c.getAttribute('cx') / W, c.getAttribute('cy') / H); }
     if (band) { const b = band, x0 = Math.min(b.x, b.x1) / W, x1 = Math.max(b.x, b.x1) / W, y0 = Math.min(b.y, b.y1) / H, y1 = Math.max(b.y, b.y1) / H; band = null; return editMode.select(sheet.hotspots.map((h, i) => h.x >= x0 && h.x <= x1 && h.y >= y0 && h.y <= y1 ? i : -1).filter(i => i >= 0), e.shiftKey, true); }
     drag = null; svg.classList.remove('panning');
@@ -679,20 +696,24 @@ async function adminDrawings(head) {
   const si = Math.min(+sessionStorage.getItem('editSheet') || 0, Math.max(0, (a.sheets || []).length - 1));
   const sheet = a.sheets?.[si];
   let curPos = a.items[0]?.pos; let hs = JSON.parse(JSON.stringify(sheet?.hotspots || [])); const lineRevs = {};
-  let sels = new Set(), area = false, zone = null, ocr = null; const undo = [], saved = JSON.stringify(hs), plain = () => hs.map(({ pos, x, y }) => ({ pos, x, y }));
-  const change = fn => { undo.push(JSON.stringify(hs)); if (undo.length > 100) undo.shift(); fn(); paint(); };
+  let sels = new Set(), area = false, zone = null, ocr = null; let crop = sheet?.crop ? JSON.parse(JSON.stringify(sheet.crop)) : null; const undo = [], snap = () => JSON.stringify({ hs, crop }), back = t => { ({ hs, crop } = JSON.parse(t)); }, saved = snap(), plain = () => hs.map(({ pos, x, y }) => ({ pos, x, y }));
+  const change = fn => { undo.push(snap()); if (undo.length > 100) undo.shift(); fn(); paint(); };
   const only = i => { sels = new Set(i < 0 ? [] : [i]); };
   $('#view').innerHTML = `<div class="card">${head}<div class="toolbar">${asmPicker(all, sel)}
     ${(a.sheets || []).length > 1 ? `<select id="ssel">${a.sheets.map((s, i) => `<option value="${i}" ${i === si ? 'selected' : ''}>Sheet ${i + 1} (${s.hotspots.length} balloons)</option>`).join('')}</select>` : ''}
     ${sheet ? '<button type="button" class="btn" id="chgdrw" title="Put another drawing in place of this one; you choose whether the balloons stay">⇄ Change drawing…</button>' : ''}<label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button></div>
     <div class="toolbar">${sheet ? '<button type="button" class="btn ocrbtn" id="ocrgo" title="Reads the numbers printed on the drawing and puts the balloons of the parts list on them. No AI; nothing leaves this computer.">🔎 OCR recognition</button>' : ''}<button type="button" class="btn" id="areab" title="Select balloons with a rectangle and move them together">⬚ Select area</button><button type="button" class="btn" id="selall" title="Ctrl+A">Select all</button><span class="small muted" id="selinfo"></span><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloons (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
+    ${sheet ? `<div class="toolbar cropbar"><label title="Cuts the drawing for the Catalog PDF: the object fills the page. The drawing itself is not changed."><input type="checkbox" id="cropon"> <b>Crop</b></label>
+      <label title="Distance between the red and the blue rectangle. The blue rectangle is the page. (Long side of the drawing = 297 mm)">Frame <input type="number" id="cropmm" min="0" max="100" step="1" value="${crop?.mm ?? 10}"> mm</label>
+      <button type="button" class="btn" id="cropreset" title="Removes the crop: the whole drawing again">↺ Reset to original</button>
+      <label id="cropcl" title="Title block, drawing number and tables inside the red rectangle are left white"><input type="checkbox" id="cropclean"> Hide title block and parts list</label><span class="small muted" id="cropinfo"></span></div>` : ''}
     <div id="ocrbox"></div>
     <div class="grid2"><div class="draw" id="draw" style="height:62vh;border:1px solid var(--line);border-radius:8px"></div>
     <div style="max-height:62vh;overflow:auto"><table><thead><tr><th>Pos.</th><th>Part</th><th title="Revision of the referenced part / assembly drawing. A line links to a sub-assembly only when number + revision match.">Rev.</th><th>Balloon</th></tr></thead><tbody id="hpl"></tbody></table></div></div>
     <p class="muted small"><b>OCR recognition</b> reads the numbers printed on the drawing and places the balloons; you correct the rest. Pick a line in the list and click on the drawing to add a balloon (a line can have several — hold Shift to add more without jumping to the next line). Click a balloon to select it, drag to move it, Delete key or 🗑 to remove it, ✖ in the list removes all balloons of that line. Nothing is stored until you press Save. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
   const paint = () => {
     if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: {
-      sels, area, zone, setZone: (x, y) => { zone = { x, y, w: 1 - x, h: 1 - y, own: true }; paint(); },
+      sels, area, zone, crop: crop?.on ? crop : null, setCrop: n => change(() => { Object.assign(crop, n); }), setZone: (x, y) => { zone = { x, y, w: 1 - x, h: 1 - y, own: true }; paint(); },
       add: (x, y, stay) => { if (curPos == null) return; change(() => { hs.push({ pos: curPos, x, y }); only(hs.length - 1); if (!stay) { const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; } }); },
       select: (ids, more, isArea) => {
         if (!more) sels = new Set(ids); else for (const i of ids) sels.has(i) && !isArea ? sels.delete(i) : sels.add(i);
@@ -702,7 +723,11 @@ async function adminDrawings(head) {
     else $('#draw').innerHTML = '<p class="muted" style="padding:20px">No drawing yet — upload one.</p>';
     $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td>${revSelect(i.partNo, lineRevs[i.pos] ?? i.rev ?? '', drawings, `class="lrev" data-pos="${i.pos}"`)}</td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
     highlight(curPos);
-    const dirty = JSON.stringify(hs) !== saved; $('[data-act=hdel]').disabled = !sels.size; $('[data-act=hdel]').textContent = sels.size > 1 ? `🗑 Delete ${sels.size} balloons` : '🗑 Delete balloon'; $('#selinfo').textContent = sels.size > 1 ? `${sels.size} selected — drag one to move all` : ''; $('#areab').classList.toggle('pri', area); ocrPanel(); $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
+    if (sheet) {
+      const on = !!crop?.on, m = $('#cropmm'); $('#cropon').checked = on; if (document.activeElement !== m) m.value = crop?.mm ?? m.value; $('#cropreset').disabled = !crop; $('#cropcl').hidden = !on || !crop.hide.length; $('#cropclean').checked = !!crop?.clean;
+      $('#cropinfo').textContent = on ? 'Drag the red sides or corners. Blue = the page in the Catalog PDF.' : '';
+    }
+    const dirty = snap() !== saved; $('[data-act=hdel]').disabled = !sels.size; $('[data-act=hdel]').textContent = sels.size > 1 ? `🗑 Delete ${sels.size} balloons` : '🗑 Delete balloon'; $('#selinfo').textContent = sels.size > 1 ? `${sels.size} selected — drag one to move all` : ''; $('#areab').classList.toggle('pri', area); ocrPanel(); $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
     $('[data-act=hsave]').textContent = dirty ? 'Save balloons + revisions •' : 'Save balloons + revisions';
   };
   const delSel = () => { if (!sels.size) return; change(() => { hs = hs.filter((_, i) => !sels.has(i)); only(-1); }); };
@@ -735,7 +760,25 @@ async function adminDrawings(head) {
     const go = async keep => { $('#modal').close(); try { await api('/api/admin/assemblies/' + a.id, { body: { ...p, replaceSheet: si, sheet: si, hotspots: keep ? plain() : [] } }); CATALOG = await api('/api/catalog'); toast('Drawing changed'); adminDrawings(head); } catch (er) { toast(er.message); } };
     $('#cdel').onclick = () => go(false); $('#ckeep').onclick = () => go(true);
   };
-  const doUndo = () => { if (!undo.length) return; hs = JSON.parse(undo.pop()); only(-1); paint(); };
+  const doUndo = () => { if (!undo.length) return; const was = crop?.on; back(undo.pop()); if (was !== crop?.on) $('#draw')._vb = null; only(-1); paint(); };
+  /* ---- crop for the Catalog PDF ---- */
+  const cropOn = async on => {
+    if (!on) { $('#draw')._vb = null; return change(() => { crop.on = false; }); }
+    const mm = Math.min(100, Math.max(0, +($('#cropmm').value || 10)));
+    if (crop) { $('#draw')._vb = null; return change(() => { crop.on = true; crop.mm = mm; }); }   // the rectangle as it was left
+    try {
+      const im = await sheetGray(sheet, 1700), r = BalloonOcr.autoCrop(im.g, im.W, im.H, { marks: hs.filter(h => h.st !== 'place') }); if (!$('#cropon')) return;
+      if (!r) toast('No object found on the drawing: set the red rectangle with the mouse');
+      $('#draw')._vb = null; change(() => { crop = CatalogDesign.cropClean({ ...(r || { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }), on: true, mm, clean: true }); });
+    } catch (er) { toast(er.message); paint(); }
+  };
+  if (sheet) {
+    $('#cropon').onchange = e => { e.target.blur(); cropOn(e.target.checked); };
+    $('#cropclean').onchange = e => { e.target.blur(); const v = e.target.checked; change(() => { crop.clean = v; }); };
+    $('#cropmm').oninput = e => { const v = parseFloat(e.target.value); if (!crop || !(v >= 0)) return; const mm = Math.min(100, v); if (mm !== crop.mm) { $('#draw')._vb = null; change(() => { crop.mm = mm; }); } };
+    $('#cropmm').onblur = e => { const v = parseFloat(e.target.value); e.target.value = crop?.mm ?? (v >= 0 ? Math.min(100, v) : 10); };
+    $('#cropreset').onclick = () => { $('#draw')._vb = null; $('#cropmm').value = 10; change(() => { crop = null; }); $('#cropmm').value = 10; };
+  }
   document.onkeydown = e => {
     if (!$('#hpl')) { document.onkeydown = null; return; }   // left the editor
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
@@ -766,11 +809,11 @@ async function adminDrawings(head) {
     if (e.target.closest('#selall')) { sels = new Set(hs.keys()); return paint(); }
     if (e.target.closest('[data-act=hdel]')) return delSel();
     if (e.target.closest('[data-act=hundo]')) return doUndo();
-    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved balloon changes?')) { undo.length = 0; hs = JSON.parse(saved); ocr = zone = null; only(-1); paint(); } return; }
+    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved changes of balloons and crop?')) { undo.length = 0; $('#draw')._vb = null; back(saved); if (!crop && $('#cropmm')) $('#cropmm').value = 10; ocr = zone = null; only(-1); paint(); } return; }
     const tr = e.target.closest('tr[data-hpos]'); if (tr && !e.target.closest('input')) { curPos = +tr.dataset.hpos; only(-1); paint(); }
     if (e.target.closest('[data-act=hsave]')) {
       const w = hs.filter(h => h.st === 'place').length; if (w && !confirm(`${w} red balloon(s) are still waiting on the paper. Save them where they are? (Cancel: go back and place them)`)) return;
-      await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: plain() } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
+      await api('/api/admin/assemblies/' + a.id, { body: { sheet: si, ...(sheet ? { hotspots: plain(), crop } : {}), lineRevs } }); CATALOG = await api('/api/catalog'); toast('Saved — links updated (number + revision)'); adminDrawings(head); }
     if (e.target.closest('#newrev')) newRevision(a, head);
   };
 }
@@ -1202,10 +1245,18 @@ function pdfBuild(pages, images, title) {
   push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
-async function pdfLoadImage(url, max = 3000) {   // any picture → JPEG bytes (white background), max 3000 px
+async function pdfLoadImage(url, max = 3000, cut = null) {   // any picture → JPEG bytes (white background), max 3000 px
   // via <img> (allowed by the page security policy for self, data: and blob: images — fetch() of blob: is not)
   const bmp = new Image();
   await new Promise((ok, ko) => { bmp.onload = ok; bmp.onerror = () => ko(new Error('Picture could not be read: ' + String(url).slice(0, 80))); bmp.src = url; });   // (onload: decode() can hang in some browsers)
+  if (cut) {   // crop: { crop, rotate } → the page (blue) the right way up; only the object (red) is drawn, frame and title block stay white
+    const turn = ((+cut.rotate || 0) % 360 + 360) % 360, side = turn % 180 === 90, w = side ? bmp.height : bmp.width, h = side ? bmp.width : bmp.height, q = cut.crop, b = CatalogDesign.cropPage(q, w, h), s = Math.min(1, max / Math.max(b.w * w, b.h * h));
+    const c = document.createElement('canvas'), X = v => (v - b.x) * w * s, Y = v => (v - b.y) * h * s; c.width = Math.max(1, Math.round(b.w * w * s)); c.height = Math.max(1, Math.round(b.h * h * s));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.save(); g.beginPath(); g.rect(X(q.x), Y(q.y), q.w * w * s, q.h * h * s); g.clip(); g.imageSmoothingQuality = 'high';
+    g.save(); g.translate(X(0.5), Y(0.5)); g.rotate(turn * Math.PI / 180); g.scale(s, s); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2); g.restore();
+    if (q.clean) for (const r of q.hide) g.fillRect(X(r.x), Y(r.y), r.w * w * s, r.h * h * s); g.restore();
+    const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, page: b };
+  }
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
@@ -1287,6 +1338,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   const today = new Date().toISOString().slice(0, 10), product = m.model || m.name;
   const images = cache?.images || [], imgIdx = cache?.idx || new Map(), pages = [];
   const loadImg = async url => { if (!imgIdx.has(url)) { imgIdx.set(url, images.length); images.push(await pdfLoadImage(url)); } return imgIdx.get(url); };
+  const loadSheet = async s => { if (!s.crop?.on) return loadImg(s.image); const key = 'crop:' + JSON.stringify([s.crop, s.rotate]) + s.image; if (!imgIdx.has(key)) { const im = await pdfLoadImage(s.image, 3000, s); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
+  const sheetTurn = s => !s || s.crop?.on ? 0 : ((+s.rotate || 0) % 360 + 360) % 360;   // a cropped picture already stands the right way up
   const L = 36, R = PDF_W - 36;
   const band = (pg, sub, lm = L) => {
     const H = pg.h, rm = pg.w - lm;
@@ -1305,14 +1358,16 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   const parentOf = new Map();
   for (const x of plan.rows) if (x.id) for (const i of asm.get(x.id)?.items || []) if (i.subAssembly && i.subAssembly.id !== x.id && !parentOf.has(i.subAssembly.id)) parentOf.set(i.subAssembly.id, x.id);
   const drawImg = async (pg, s, box, top = true) => {
-    const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
-    return pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top, s.text);
+    const k = await loadSheet(s), im = images[k], rv = sheetTurn(s), p = pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top, s.text), b = im.page;
+    if (!b) return p;   // cropped: the place of the whole drawing, so that the balloons (0…1) find their spot
+    const w = p.w / b.w, h = p.h / b.h; return { x: p.x - b.x * w, y: p.y + p.h + b.y * h - h, w, h };
   };
   // ---- landscape interior page (style sheet): structure tree + drawing (left) · red band, number, parts list (right) ----
   const GREY = '0.55 0.57 0.6', LINE = '0.87 0.88 0.9';
   const productName = m.name || product;
   // picture of a drawing page: the drawing of the portal, or the picture chosen for this PDF instead
-  const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : asm.get(x.id)?.sheets?.[x.sheet];
+  const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : onlyCrop(asm.get(x.id)?.sheets?.[x.sheet]);
+  const onlyCrop = s => { const c = s?.crop; return c?.on ? { ...s, hotspots: (s.hotspots || []).filter(h => h.x >= c.x && h.x <= c.x + c.w && h.y >= c.y && h.y <= c.y + c.h && !(c.clean && c.hide.some(q => h.x > q.x && h.x < q.x + q.w && h.y > q.y && h.y < q.y + q.h))) } : s; };   // no links to balloons that were cut off
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
   const bandR = pg => {   // coloured band with the product name
     const b = D.band, y = pg.h - b.y - b.h / 2 - b.size * 0.375, x = b.x + 16, R = b.x + b.w - 6; if (!b.on) return;
@@ -1426,7 +1481,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       pages.push(pg);
     } else if (r.kind === 'page') {   // own page: a picture, a drawing of the portal, or a blank page with pictures on it
       const s = r.image ? { image: r.image, text: r.text } : r.ref ? asm.get(r.ref.asm)?.sheets?.[r.ref.sheet] : null;
-      const k = s ? await loadImg(s.image) : -1, im = images[k], rv = ((+s?.rotate || 0) % 360 + 360) % 360, side = rv === 90 || rv === 270;
+      const k = s ? await loadSheet(s) : -1, im = images[k], rv = sheetTurn(s), side = rv === 90 || rv === 270;
       const pg = (im ? (side ? im.h > im.w : im.w > im.h) : r.land) ? new PdfPage(PDF_H, PDF_W) : new PdfPage();
       if (im) pg.image(k, im, { x: 10, y: 16, w: pg.w - 20, h: pg.h - 26 }, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : rv === 180 ? 'half' : null, false, s.text);
       pg.text(pg.w - 28, 6, `Page ${r.page}`, { size: 7, color: GREY, align: 'right' });
@@ -1438,8 +1493,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       // parts-book scans (portrait, drawing turned) are turned back clockwise; CAD exports (landscape) go in as they are
       const a = asm.get(r.id), s = sheetOf(r), pg = new PdfPage(PDF_H, PDF_W);
       if (s) {
-        const k = await loadImg(s.image), im = images[k], rv = ((+s.rotate || 0) % 360 + 360) % 360;
-        const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w && !r.image ? 'cw' : null;
+        const k = await loadSheet(s), im = images[k], rv = sheetTurn(s);
+        const rot = rv === 90 ? 'cw' : rv === 270 ? 'ccw' : im.h > im.w && !r.image && !s.crop?.on ? 'cw' : null;
         pg.image(k, im, { x: 8, y: 14, w: pg.w - 16, h: pg.h - 22 }, rot, false, s.text);
       }
       pg.text(pg.w / 2, 5, `${r.page}`, { size: 7, color: '0.45 0.45 0.45', align: 'center' });
@@ -1687,7 +1742,7 @@ async function adminCatalogPdf(head) {
       <td class="num">${pageLabel(r)}</td>
       <td><button type="button" class="cpthumb big ${empty ? 'ph' : ''}" data-${empty ? 'chg' : 'ed'}="${i}" title="${empty ? 'Upload a picture' : 'Open the page: see it, turn it, put pictures on it'}">${pic ? `<img loading="lazy" src="${esc(pic)}" alt="" data-r="${rot}">` : r.kind === 'bom' ? '☰' : r.kind === 'page' ? '▭' : empty ? '+' : '≡'}</button></td>
       <td><span class="badge ${{ dwg: 'b-asm', bom: 'b-part', page: 'b-ok' }[r.kind] || 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sheet ' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
-      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${textOf(r) ? ' <span class="small muted" title="The text of this page can be searched and copied in the finished PDF">🔍 text</span>' : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
+      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${portalSheet(r)?.crop?.on ? ' <span class="badge b-info" title="Printed with the crop set on Drawings and balloons">✂ cropped</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${textOf(r) ? ' <span class="small muted" title="The text of this page can be searched and copied in the finished PDF">🔍 text</span>' : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
       <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PDF, PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
     }).join('');

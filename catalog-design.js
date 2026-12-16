@@ -64,5 +64,14 @@
     return list;
   }
   const rgb = hex => [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) / 255 * 1000) / 1000).join(' ');
-  return { W, H, std: () => copy(STD), clean, columns, rows, tocRows, headH, rgb };
+  /* crop of a drawing: red rectangle {x, y, w, h} (0…1 of the drawing the right way up), frame in mm (the long side of the drawing = A4, 297 mm)
+     and the title block / tables that are left white */
+  function cropClean(c) {
+    if (!c || typeof c !== 'object') return null; const f = v => +Math.min(1, Math.max(0, +v || 0)).toFixed(4), box = r => { const x = f(r?.x), y = f(r?.y); return { x, y, w: +Math.min(1 - x, f(r?.w)).toFixed(4), h: +Math.min(1 - y, f(r?.h)).toFixed(4) }; };
+    const r = box(c); if (r.w < 0.02 || r.h < 0.02) return null;
+    return { on: !!c.on, ...r, mm: Math.min(100, Math.max(0, Math.round((+c.mm || 0) * 10) / 10)), clean: c.clean !== false, hide: (Array.isArray(c.hide) ? c.hide : []).slice(0, 20).map(box).filter(b => b.w && b.h) };
+  }
+  /* blue rectangle = the page: red + frame on all sides (can go past the paper, that is white) */
+  function cropPage(c, w, h) { const L = Math.max(w, h) / 297 * c.mm, X = L / w, Y = L / h; return { x: c.x - X, y: c.y - Y, w: c.w + 2 * X, h: c.h + 2 * Y }; }
+  return { W, H, cropClean, cropPage, std: () => copy(STD), clean, columns, rows, tocRows, headH, rgb };
 });

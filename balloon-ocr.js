@@ -157,5 +157,52 @@
     for (const c of clean.filter(c => c.ink).sort((a, b) => a.ink - b.ink)) { if (out.length >= count) break; out.push(c); }
     return out.sort((a, b) => a.y - b.y || a.x - b.x).map(c => ({ x: c.x / W, y: c.y / H }));
   }
-  return { GW, GH, setPrototypes, addPrototype, recognize, parking, titleZone, circles, digitCells, read, digitScores, count: () => PROTO.length };
+  /* smallest rectangle around the object and its balloons: without frame, title block, parts table and marks on the frame
+     marks: balloons [{ x, y }] (0…1) → { x, y, w, h } (0…1) or null when nothing was found */
+  function autoCrop(gray, W, H, { zone, marks = [] } = {}) {
+    const lines = longLines(gray, W, H), z = zone || titleZone(gray, W, H, lines), dk = (x, y) => gray[y * W + x] < 170;
+    // the drawn frame: the innermost line near each side that runs along most of the paper
+    const run = (n, at) => { let k = 0; for (let i = 0; i < n; i += 2) if (at(i)) k++; return k / (n / 2); }, side = (n, m, at) => { let e = 0; for (let i = 0; i < n * 0.12; i++) if (run(m, j => at(i, j)) > 0.55) e = i + 1; return e; };
+    const near = (a, b) => dk(a, b), L = side(W, H, (i, j) => near(i, j) || near(i + 1, j)), R = side(W, H, (i, j) => near(W - 1 - i, j) || near(W - 2 - i, j)), T = side(H, W, (i, j) => near(j, i) || near(j, i + 1)), B = side(H, W, (i, j) => near(j, H - 1 - i) || near(j, H - 2 - i));
+    const pad = Math.round(W * 0.004), x0 = L + pad, x1 = W - 1 - R - pad, y0 = T + pad, y1 = H - 1 - B - pad, out = z.found !== false ? [z] : [];
+    // title block: a line that ends at the right side of the frame, with an upright line from its left end down to the frame (or to another such block)
+    let block = null; const low = lines.reduce((m, r) => r.x1 > W * 0.86 && r.x1 - r.x0 > W * 0.25 && r.y <= y1 ? Math.max(m, r.y) : m, 0), floor = Math.min(y1, low > H * 0.85 ? low : y1);
+    for (const r of lines) {
+      if (r.y < H * 0.6 || r.y > floor - H * 0.02 || r.x1 < W * 0.86 || r.x1 - r.x0 > W * 0.66 || r.x1 - r.x0 < W * 0.15 || (block && r.y >= block.y * H)) continue;
+      for (const X of [r.x0, r.x0 + 1, r.x0 - 1]) { let n = 0, k = 0; const end = block && r.x0 > block.x * W - 4 ? block.y * H : floor - 2; for (let y = r.y + 2; y < end; y += 2) { k++; if (dk(X, y) || dk(X + 1, y)) n++; } if (k > 3 && n / k > 0.85) { block = { x: Math.min(r.x0, block ? block.x * W : W) / W - 0.004, y: r.y / H - 0.005 }; break; } }
+    }
+    if (block) { block.w = 1 - block.x; block.h = 1 - block.y; out.push(block); }
+    // parts lists and other tables stand against the frame, the title block or each other (equal lines inside the object are no table)
+    const at = (t, u) => t.x < u.x + u.w + 0.01 && u.x < t.x + t.w + 0.01 && t.y < u.y + u.h + 0.012 && u.y < t.y + t.h + 0.012, all = tables(lines, W, H), tabs = [];
+    for (let more = true; more;) { more = false; for (const t of all) if (!tabs.includes(t) && (t.x * W < x0 + W * 0.02 || (t.x + t.w) * W > x1 - W * 0.02 || (block && at(t, block)) || tabs.some(u => at(t, u)))) { tabs.push(t); more = true; } }
+    // exact size: from the first line, up and down as long as both side lines go on
+    const tight = tabs.map(t => {
+      const l = Math.round((t.x + 0.003) * W), r = Math.round((t.x + t.w - 0.003) * W), up = (x, y) => { for (let k = -2; k <= 2; k++) if (x + k >= 0 && x + k < W && dk(x + k, y)) return true; return false; };
+      let a = Math.round((t.y + 0.025) * H), b = Math.round((t.y + t.h - 0.005) * H); for (let g = 0, y = a; y > 0 && g < 4; y--) if (up(l, y) && up(r, y)) { a = y; g = 0; } else g++; for (let g = 0, y = b; y < H && g < 4; y++) if (up(l, y) && up(r, y)) { b = y; g = 0; } else g++;
+      return { x: (l - 2) / W, y: (a - 2) / H, w: (r - l + 5) / W, h: (b - a + 5) / H };
+    });
+    out.push(...tight);
+    const c = Math.max(3, Math.round(W / 260)), cw = Math.ceil(W / c), ch = Math.ceil(H / c), cell = new Uint16Array(cw * ch);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (dk(x, y)) cell[((y / c) | 0) * cw + ((x / c) | 0)]++;
+    for (const t of out) for (let y = Math.max(0, Math.floor(t.y * H / c)); y < Math.min(ch, (t.y + t.h) * H / c); y++) for (let x = Math.max(0, Math.floor(t.x * W / c)); x < Math.min(cw, (t.x + t.w) * W / c); x++) cell[y * cw + x] = 0;
+    // things that hang together
+    const seen = new Uint8Array(cw * ch), parts = [];
+    for (let s = 0; s < cell.length; s++) {
+      if (!cell[s] || seen[s]) continue; seen[s] = 1; const q = [s], p = { x0: cw, x1: 0, y0: ch, y1: 0, ink: 0 };
+      while (q.length) { const k = q.pop(), x = k % cw, y = (k / cw) | 0; p.ink += cell[k]; p.x0 = Math.min(p.x0, x); p.x1 = Math.max(p.x1, x); p.y0 = Math.min(p.y0, y); p.y1 = Math.max(p.y1, y);
+        for (let v = Math.max(0, y - 2); v <= Math.min(ch - 1, y + 2); v++) for (let u = Math.max(0, x - 2); u <= Math.min(cw - 1, x + 2); u++) { const m = v * cw + u; if (cell[m] && !seen[m]) { seen[m] = 1; q.push(m); } } }
+      p.w = p.x1 - p.x0 + 1; p.h = p.y1 - p.y0 + 1; parts.push(p);
+    }
+    const edge = p => p.x0 * c <= x0 + c || p.x1 * c + c >= x1 - c || p.y0 * c <= y0 + c || p.y1 * c + c >= y1 - c, big = cw * 0.06;
+    const ok = parts.filter(p => p.ink > 12 && !(edge(p) && Math.max(p.w, p.h) < cw * 0.05 && (p.w < cw * 0.03 || p.h < cw * 0.03)));
+    if (!ok.length) return null;
+    const gap = (a, b) => Math.max(0, a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1), main = ok.reduce((a, b) => b.ink > a.ink ? b : a), keep = new Set([main]);
+    for (const p of ok) if (p.w > big && p.h > big * 0.6) keep.add(p);                       // other views and large parts
+    for (let more = true; more;) { more = false; for (const p of ok) if (!keep.has(p) && [...keep].some(k => gap(p, k) < cw * 0.07)) { keep.add(p); more = true; } }   // small parts and balloons around them
+    let a = W, b = 0, d = H, e = 0; for (const p of keep) { a = Math.min(a, p.x0 * c); b = Math.max(b, p.x1 * c + c); d = Math.min(d, p.y0 * c); e = Math.max(e, p.y1 * c + c); }
+    for (const m of marks) { const x = m.x * W, y = m.y * H, r = W * 0.012; if (x > x0 && x < x1 && y > y0 && y < y1 && !out.some(t => m.x > t.x && m.x < t.x + t.w && m.y > t.y && m.y < t.y + t.h) && x > a - W * 0.04 && x < b + W * 0.04 && y > d - W * 0.04 && y < e + W * 0.04) { a = Math.min(a, x - r); b = Math.max(b, x + r); d = Math.min(d, y - r); e = Math.max(e, y + r); } }
+    a = Math.max(0, a - pad); d = Math.max(0, d - pad); b = Math.min(W, b + pad); e = Math.min(H, e + pad);
+    return { x: a / W, y: d / H, w: (b - a) / W, h: (e - d) / H, hide: [...(block ? [block] : []), ...tight] };
+  }
+  return { GW, GH, setPrototypes, addPrototype, recognize, parking, autoCrop, titleZone, circles, digitCells, read, digitScores, count: () => PROTO.length };
 });

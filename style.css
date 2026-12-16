@@ -442,3 +442,9 @@ dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-temp
 .ilnote{background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 12px;margin:0 0 8px;font-size:13.5px}.ilprev{background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:6px 10px}.ilvers{max-height:24vh;overflow:auto}.ilvers tr.on td{background:#eff6ff}
 @media print{#phwait,.invbtn{display:none}}
 .invtools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--line,#dde);border-radius:8px;background:#f8fafc;padding:8px 12px;margin:4px 0 14px;font-size:14px}.invtools label{display:inline-flex;gap:6px;align-items:center;font-weight:normal;cursor:pointer}
+
+/* crop of a drawing */
+.crop .out{fill:#334155;fill-opacity:.28;fill-rule:evenodd}.crop .wht{fill:#fff;fill-opacity:.8;fill-rule:evenodd}.crop .blue{fill:none;stroke:#2563eb;stroke-width:2.5}.crop .red{fill:none;stroke:#dc2626;stroke-width:2.5}.crop .out,.crop .wht,.crop .blue,.crop .red{pointer-events:none}
+.crop .ln{stroke:#000;stroke-opacity:0;stroke-width:9}.crop .gr{fill:#dc2626;stroke:#fff;stroke-width:1.5}
+.crop [data-ch=n],.crop [data-ch=s]{cursor:ns-resize}.crop [data-ch=e],.crop [data-ch=w]{cursor:ew-resize}.crop [data-ch=nw],.crop [data-ch=se]{cursor:nwse-resize}.crop [data-ch=ne],.crop [data-ch=sw]{cursor:nesw-resize}
+.cropbar label{display:inline-flex;align-items:center;gap:6px}.cropbar input[type=number]{width:64px}
