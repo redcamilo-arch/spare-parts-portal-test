@@ -411,10 +411,14 @@ window.STATIC_SITE = true;
       need(u, 'catalog.makepdf', 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
-      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
+      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, designs: structuredClone(db.settings.drawingDesigns || {}), savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
     if (p === '/api/admin/catalog-design' && M === 'POST') {   // Catalog Designer: one design for all products (null = standard)
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
+    }
+    if (p === '/api/admin/drawing-design' && M === 'POST') {   // Catalog Designer: what is different for one drawing (null = like all others)
+      need(u, 'admin.settings'); if (!db.assemblies.some(a => a.id === String(b.id))) throw err(404, 'Not found');
+      const id = String(b.id || ''), d = window.CatalogDesign.cleanDiff(b.design), all = db.settings.drawingDesigns ||= {}; if (d) all[id] = d; else delete all[id]; save(); return { designs: structuredClone(all) };
     }
     if ((m = p.match(/^\/api\/admin\/catalog-pdf\/(\w+)\/(cover|back)$/)) && M === 'POST') {   // new cover / back cover picture
       need(u, 'admin.settings');

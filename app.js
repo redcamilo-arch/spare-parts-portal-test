@@ -1156,6 +1156,8 @@ if (!window.STATIC_SITE) boot();
    ========================================================= */
 const PDF_W = 595.28, PDF_H = 841.89;
 let PDF_DESIGN = CatalogDesign.std();   // places, sizes and colours (Administration › Catalog Designer)
+let PDF_OWN = new Map();                // drawings with their own design: assembly id → complete design
+const designOf = id => PDF_OWN.get(id) || PDF_DESIGN;
 const BOM_ROWS = 44, TOC_ROWS = 40;
 // interior pages: 'landscape' = one page per drawing with structure | drawing | parts list; 'portrait' = drawing page + parts list page
 let PDF_STYLE = 'landscape';
@@ -1185,7 +1187,7 @@ class PdfPage {
   text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
     s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
     const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
-    this.d.push(['t', x, y, s, size, bold, color, w]); this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
+    const t = ['t', x, y, s, size, bold, color, w]; t.op = this.ops.length; this.d.push(t); this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
   }
   poly(pts, fill) { this.d.push(['p', pts, fill]); this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
   bubble(cx, cy, r, fill, stroke) {   // like the portal: see-through fill (/GA = 40 %) + solid ring
@@ -1198,6 +1200,12 @@ class PdfPage {
     this.d.push(['c', cx, cy, r, fill]); this.ops.push(`${fill} rg ${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c f`);
   }
   rect(x, y, w, h, fill) { this.d.push(['r', x, y, w, h, fill]); this.ops.push(`${fill} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`); }
+  // nothing is left to see in this area: white on top, words completely inside are taken out, no links
+  suppress(x, y, w, h) {
+    const inside = (a, b) => a >= x && a <= x + w && b >= y && b <= y + h;
+    for (const t of this.d) if (t[0] === 't' && t.op !== undefined && inside(t[1], t[2] - t[4] * 0.2) && inside(t[1] + t[7], t[2] + t[4] * 0.7)) { this.ops[t.op] = ''; t[3] = ''; }
+    this.links = this.links.filter(l => !inside((l.r[0] + l.r[2]) / 2, (l.r[1] + l.r[3]) / 2)); this.rect(x, y, w, h, '1 1 1');
+  }
   line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.d.push(['l', x1, y1, x2, y2, color, width]); this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
   // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
   // text: words of the original PDF page, written invisibly over its picture → can be searched and copied
@@ -1269,6 +1277,7 @@ async function catalogPlan(machineId, { ignoreSaved = false } = {}) {
   const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
   const cfg = await api('/api/catalog-pdf/' + m.id), asm = new Map(), rows = [], seen = new Set();
   PDF_STYLE = cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape'; PDF_DESIGN = CatalogDesign.clean(cfg.design);
+  PDF_OWN = new Map(Object.entries(cfg.designs || {}).map(([id, d]) => [id, CatalogDesign.merge(PDF_DESIGN, d)]));
   const get = async id => { if (!asm.has(id)) asm.set(id, await api('/api/assemblies/' + id).catch(() => null)); return asm.get(id); };
   rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' });
   rows.push({ key: 'toc', kind: 'toc', title: 'Contents (from the product structure)' });
@@ -1308,7 +1317,7 @@ function catalogPageCount(r, on) {
     const mine = on.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     if (mine[0] !== r) return 0;
     const sheets = mine.filter(x => x.kind === 'dwg').length, bom = mine.find(x => x.kind === 'bom');
-    return Math.max(1, sheets, bom ? Math.ceil(bom.lines / CatalogDesign.rows(PDF_DESIGN)) : 0);
+    return Math.max(1, sheets, bom ? Math.ceil(bom.lines / CatalogDesign.rows(designOf(r.id))) : 0);
   }
   if (r.kind === 'bom') return Math.max(1, Math.ceil(r.lines / BOM_ROWS));
   if (r.kind === 'toc') return Math.max(1, Math.ceil(catalogTocEntries(on).length / (PDF_STYLE === 'landscape' ? CatalogDesign.tocRows(PDF_DESIGN) : TOC_ROWS)));
@@ -1330,7 +1339,7 @@ function catalogNumber(rows) {     // printed page numbers for the ticked pages
 
 /* ---- draw the PDF ---- */
 async function renderCatalogPdf(plan, edition, progress = () => {}, { only = null, cache = null } = {}) {   // only: preview of one row → { pages, images }; cache: keeps the pictures between previews
-  const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on), D = PDF_DESIGN, C = CatalogDesign.rgb, PDF_RED = C(D.band.bg), LS_ROWS = CatalogDesign.rows(D);
+  const { m, cfg, asm } = plan, rows = plan.rows.filter(r => r.on), D = PDF_DESIGN, C = CatalogDesign.rgb, PDF_RED = C(D.band.bg);
   catalogNumber(plan.rows);
   const firstPage = new Map(); for (const r of rows) if (r.id && !firstPage.has(r.id)) firstPage.set(r.id, r.page);
   const dwgPage = new Map(); for (const r of rows) if (r.kind === 'dwg' && !dwgPage.has(r.id)) dwgPage.set(r.id, r.page);
@@ -1369,18 +1378,19 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : onlyCrop(asm.get(x.id)?.sheets?.[x.sheet]);
   const onlyCrop = s => { const c = s?.crop; return c?.on ? { ...s, hotspots: (s.hotspots || []).filter(h => h.x >= c.x && h.x <= c.x + c.w && h.y >= c.y && h.y <= c.y + c.h && !(c.clean && c.hide.some(q => h.x > q.x && h.x < q.x + q.w && h.y > q.y && h.y < q.y + q.h))) } : s; };   // no links to balloons that were cut off
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
-  const bandR = pg => {   // coloured band with the product name
+  const bandR = (pg, D = PDF_DESIGN) => {   // coloured band with the product name
     const b = D.band, y = pg.h - b.y - b.h / 2 - b.size * 0.375, x = b.x + 16, R = b.x + b.w - 6; if (!b.on) return;
     pg.rect(b.x, pg.h - b.y - b.h, b.w, b.h, C(b.bg));
     pg.text(x, y, productName, { size: b.size, bold: true, color: C(b.color), maxW: R - x });
     const lx = x + pdfTextW(productName, b.size, true) + 10; if (b.label && lx < R - 20) pg.text(lx, y, b.label, { size: b.labelSize, color: C(b.labelColor), maxW: R - lx });
   };
-  const footR = (pg, no) => {
+  const footR = (pg, no, D = PDF_DESIGN) => {
     const f = D.footer, t = f.text.replace(/\{edition\}/gi, edition).replace(/\{page\}/gi, no).replace(/\{product\}/gi, productName).replace(/\{date\}/gi, today); if (!f.on) return;
     pg.text(f.align === 'left' ? f.x : f.align === 'center' ? f.x + f.w / 2 : f.x + f.w, pg.h - f.y - f.h / 2 - f.size * 0.36, t, { size: f.size, color: C(f.color), align: f.align, maxW: f.w });
   };
   const subsOf = x => [...new Set((x?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
   const spread = async r => {
+    const D = designOf(r.id), LS_ROWS = CatalogDesign.rows(D);   // this drawing can have its own design
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     const sheets = mine.filter(x => x.kind === 'dwg'), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
     // structure: path from the top (open) → this drawing (highlighted) → its sub-assemblies (and theirs, when there is room)
@@ -1421,7 +1431,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       pg.drawTop = H - DT;   // for the designer
 
       // band, number, parts list
-      bandR(pg);
+      bandR(pg, D);
       const hx = HD.x + 2, hy = H - HD.y - HD.size * 0.9412;
       if (HD.on) {
         pg.text(hx, hy, r.number, { size: HD.size, bold: true, color: C(HD.color), maxW: HD.w - 4 });
@@ -1467,7 +1477,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         const pp = Math.floor(idx / LS_ROWS), ry = top - ((idx % LS_ROWS) + 1) * rh;
         pg.link(bx - rr, by - rr, bx + rr, by + rr, r.page + pp - 1, [TB.x - 8, ry + rh + 70, 2]);
       }
-      footR(pg, no); pages.push(pg);
+      footR(pg, no, D); for (const q of D.suppress || []) if (q.p === p) pg.suppress(q.x, H - q.y - q.h, q.w, q.h);
+      pages.push(pg);
     }
   };
   let n = 0;
@@ -1742,7 +1753,7 @@ async function adminCatalogPdf(head) {
       <td class="num">${pageLabel(r)}</td>
       <td><button type="button" class="cpthumb big ${empty ? 'ph' : ''}" data-${empty ? 'chg' : 'ed'}="${i}" title="${empty ? 'Upload a picture' : 'Open the page: see it, turn it, put pictures on it'}">${pic ? `<img loading="lazy" src="${esc(pic)}" alt="" data-r="${rot}">` : r.kind === 'bom' ? '☰' : r.kind === 'page' ? '▭' : empty ? '+' : '≡'}</button></td>
       <td><span class="badge ${{ dwg: 'b-asm', bom: 'b-part', page: 'b-ok' }[r.kind] || 'b-info'}">${kindName[r.kind]}${r.kind === 'dwg' && (plan.asm.get(r.id)?.sheets?.length || 0) > 1 ? ' sheet ' + (r.sheet + 1) : ''}</span>${r.isNew ? ' <span class="badge b-warn" title="Added to the structure after the selection was saved">new</span>' : ''}</td>
-      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${portalSheet(r)?.crop?.on ? ' <span class="badge b-info" title="Printed with the crop set on Drawings and balloons">✂ cropped</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${textOf(r) ? ' <span class="small muted" title="The text of this page can be searched and copied in the finished PDF">🔍 text</span>' : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
+      <td class="cpind${Math.min(8, r.depth || 0)}">${r.kind === 'page' ? `<input class="cptitle" data-title="${i}" value="${esc(r.title)}" maxlength="120" title="Name in this list">` : esc(r.title)}${empty ? ' <span class="muted small">no picture yet</span>' : ''}${r.image && r.kind === 'dwg' ? ' <span class="badge b-warn" title="Another picture is used in the PDF; the drawing in the portal is unchanged">own picture</span>' : ''}${r.kind === 'dwg' && r.sheet === 0 && plan.cfg.designs?.[r.id] ? ' <span class="badge b-info" title="This drawing has its own design (Catalog Designer)">✎ own design</span>' : ''}${portalSheet(r)?.crop?.on ? ' <span class="badge b-info" title="Printed with the crop set on Drawings and balloons">✂ cropped</span>' : ''}${r.extra ? ' <span class="muted small">(not in structure)</span>' : ''}${r.kind === 'bom' ? ` <span class="muted small">${r.lines} lines</span>` : ''}${n ? ` <span class="small" title="Pictures placed on this page">🖼 ${n}</span>` : ''}${textOf(r) ? ' <span class="small muted" title="The text of this page can be searched and copied in the finished PDF">🔍 text</span>' : ''}${turn ? ` <span class="small muted">↻ ${turn}°</span>` : ''}</td>
       <td>${esc(r.number || '')}</td><td>${esc(r.rev || '')}</td>
       <td class="nowrap cpact">${r.kind === 'bom' || r.kind === 'toc' ? '' : btn(`chg="${i}"`, empty ? '⬆ Upload' : '⇄ Change', empty ? 'Upload a picture for this page (PDF, PNG or JPG)' : 'Use another picture for this page')}${pic ? btn(`dl="${i}"`, '⬇', 'Download this picture') : ''}${empty ? '' : btn(`rot="${i}"`, '↻', 'Turn the page 90°')}${btn(`ins="${i}"`, '＋', 'Add a page after this one')}${r.kind === 'dwg' && r.image ? btn(`rm="${i}"`, '↺', 'Back to the drawing of the portal') : r.kind === 'page' || (isCov(r) && pic) ? btn(`rm="${i}"`, '🗑', 'Remove') : ''}${btn(`mv="${i}" data-d="-1"`, '↑', 'Move up', i > 0)}${btn(`mv="${i}" data-d="1"`, '↓', 'Move down', i < rows.length - 1)}</td></tr>`;
     }).join('');

@@ -448,3 +448,8 @@ dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-temp
 .crop .ln{stroke:#000;stroke-opacity:0;stroke-width:9}.crop .gr{fill:#dc2626;stroke:#fff;stroke-width:1.5}
 .crop [data-ch=n],.crop [data-ch=s]{cursor:ns-resize}.crop [data-ch=e],.crop [data-ch=w]{cursor:ew-resize}.crop [data-ch=nw],.crop [data-ch=se]{cursor:nwse-resize}.crop [data-ch=ne],.crop [data-ch=sw]{cursor:nesw-resize}
 .cropbar label{display:inline-flex;align-items:center;gap:6px}.cropbar input[type=number]{width:64px}
+
+/* designer: one drawing / all drawings, suppressed areas */
+.dsmode{display:inline-flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden}.dsmode button{border:0;background:#fff;padding:7px 11px;font:inherit;font-size:13px;cursor:pointer}.dsmode button.on{background:#2563eb;color:#fff}.dsmode button:disabled{opacity:.45;cursor:default}
+.dsbox.dssup{border:2px solid #64748b;z-index:4;background:#94a3b81f}.dsbox.dssup.sel{border-color:#2563eb;z-index:5}.dssup svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.dssup path{stroke:#64748b;stroke-width:1.5;vector-effect:non-scaling-stroke}.dssup.sel path{stroke:#2563eb}
+#dsover.tool,#dsover.tool *{cursor:crosshair!important}.dsnew{position:absolute;border:2px solid #2563eb;background:#2563eb22;z-index:6;box-sizing:border-box}#dssup svg{vertical-align:-1px}#dspg{margin-bottom:4px}

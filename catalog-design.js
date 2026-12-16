@@ -26,8 +26,8 @@
   const str = (v, d) => typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, 80) : d, align = (v, d) => ['left', 'center', 'right'].includes(v) ? v : d;
 
   /* anything (a file, a request) → a complete design; unknown things are ignored, wrong values become the standard value */
-  function clean(d) {
-    const o = copy(STD); if (!d || typeof d !== 'object') return o;
+  function clean(d, { own = false, raw = false } = {}) {   // own: the design of one drawing (with suppressed areas) · raw: single values, not yet a complete page
+    const o = copy(STD); if (own) o.suppress = areas(d?.suppress); if (!d || typeof d !== 'object') return o;
     o.name = str(d.name, '').trim() || 'My design';
     for (const [sec, std] of Object.entries(STD)) {
       const s = d[sec]; if (sec === 'name' || sec === 'columns' || !s || typeof s !== 'object') continue;
@@ -39,7 +39,7 @@
         else if (LIM[k]) o[sec][k] = num(s[k], ...LIM[k], v);
         else o[sec][k] = num(s[k], k === 'w' ? 20 : k === 'h' ? 8 : 0, k === 'x' || k === 'w' ? W : H, v);
       }
-      if ('x' in std) { o[sec].x = Math.min(o[sec].x, num(W - o[sec].w, 0, W, 0)); o[sec].y = Math.min(o[sec].y, num(H - o[sec].h, 0, H, 0)); }   // always on the page
+      if ('x' in std && !raw) { o[sec].x = Math.min(o[sec].x, num(W - o[sec].w, 0, W, 0)); o[sec].y = Math.min(o[sec].y, num(H - o[sec].h, 0, H, 0)); }   // always on the page
     }
     if (Array.isArray(d.columns)) {
       const out = [];
@@ -48,6 +48,34 @@
       o.columns = out;
     }
     return o;
+  }
+  /* suppressed areas: nothing is printed there; p = which page of the drawing (0 = first) */
+  function areas(l) {
+    return (Array.isArray(l) ? l : []).slice(0, 60).filter(a => a && typeof a === 'object').map(a => { const w = num(a.w, 3, W, 60), h = num(a.h, 3, H, 40); return { x: num(Math.min(+a.x || 0, W - w), 0, W, 0), y: num(Math.min(+a.y || 0, H - h), 0, H, 0), w, h, p: Math.min(99, Math.max(0, Math.round(+a.p) || 0)) }; });
+  }
+  /* the design of one drawing is stored as its differences from the common design: what was not changed follows the common design */
+  const same = (a, b) => typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 0.02 : JSON.stringify(a) === JSON.stringify(b);
+  function diff(base, full) {
+    const o = {};
+    for (const [sec, std] of Object.entries(STD)) {
+      if (sec === 'name') continue; if (sec === 'columns') { if (!same(base.columns, full.columns)) o.columns = copy(full.columns); continue; }
+      for (const k of Object.keys(std)) if (!same(base[sec][k], full[sec][k])) (o[sec] ||= {})[k] = full[sec][k];
+    }
+    if (full.suppress?.length) o.suppress = copy(full.suppress);
+    return Object.keys(o).length ? o : null;
+  }
+  function merge(base, d) {
+    const o = copy(base); for (const [sec, v] of Object.entries(d || {})) o[sec] = Array.isArray(v) ? copy(v) : { ...o[sec], ...v };
+    return clean(o, { own: true });
+  }
+  function cleanDiff(d) {   // a request → checked differences (null = none)
+    if (!d || typeof d !== 'object') return null; const c = clean(d, { own: true, raw: true }), o = {};
+    for (const [sec, std] of Object.entries(STD)) {
+      if (sec === 'name') continue; if (sec === 'columns') { if (Array.isArray(d.columns)) o.columns = c.columns; continue; }
+      if (d[sec] && typeof d[sec] === 'object') for (const k of Object.keys(std)) if (k in d[sec]) (o[sec] ||= {})[k] = c[sec][k];
+    }
+    if (c.suppress.length) o.suppress = c.suppress;
+    return Object.keys(o).length ? o : null;
   }
   const headH = D => D.table.headSize + 9.5;
   const rows = D => D.table.on ? Math.max(1, Math.floor((D.table.h - headH(D)) / D.table.row + 1e-6)) : Infinity;
@@ -73,5 +101,5 @@
   }
   /* blue rectangle = the page: red + frame on all sides (can go past the paper, that is white) */
   function cropPage(c, w, h) { const L = Math.max(w, h) / 297 * c.mm, X = L / w, Y = L / h; return { x: c.x - X, y: c.y - Y, w: c.w + 2 * X, h: c.h + 2 * Y }; }
-  return { W, H, cropClean, cropPage, std: () => copy(STD), clean, columns, rows, tocRows, headH, rgb };
+  return { W, H, cropClean, cropPage, std: () => copy(STD), clean, diff, merge, cleanDiff, columns, rows, tocRows, headH, rgb };
 });
