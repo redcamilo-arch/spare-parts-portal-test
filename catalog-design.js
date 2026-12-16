@@ -8,7 +8,7 @@
   const W = 841.89, H = 595.28;
   const STD = {
     name: 'Standard',
-    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', active: '#2663d9', activeBg: '#e6f0fc' },
+    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', active: '#2663d9', activeBg: '#e6f0fc', hide: [] },
     drawing: { on: true, under: true, x: 24, y: 285, w: 423, h: 286.28 },
     band: { on: true, x: 463, y: 16, w: 378.89, h: 48, bg: '#e3272b', color: '#ffffff', size: 16, label: 'SPARE PARTS LIST', labelColor: '#ffffff', labelSize: 10 },
     heading: { on: true, x: 477, y: 82, w: 336.89, h: 38, size: 17, color: '#000000', titleSize: 8.5, titleColor: '#66666b' },
@@ -32,7 +32,8 @@
     for (const [sec, std] of Object.entries(STD)) {
       const s = d[sec]; if (sec === 'name' || sec === 'columns' || !s || typeof s !== 'object') continue;
       for (const [k, v] of Object.entries(std)) {
-        if (typeof v === 'boolean') o[sec][k] = typeof s[k] === 'boolean' ? s[k] : v;
+        if (Array.isArray(v)) o[sec][k] = [...new Set((Array.isArray(s[k]) ? s[k] : []).filter(x => typeof x === 'string' && /^[\w.-]{1,80}$/.test(x)))].slice(0, 500);   // lines of the structure that are not printed (assembly ids)
+        else if (typeof v === 'boolean') o[sec][k] = typeof s[k] === 'boolean' ? s[k] : v;
         else if (k === 'align') o[sec][k] = align(s[k], v);
         else if (typeof v === 'string') o[sec][k] = v[0] === '#' ? (/^#[0-9a-f]{6}$/i.test(s[k]) ? s[k].toLowerCase() : v) : str(s[k], v);
         else if (sec === 'bubbles') o[sec][k] = num(s[k], 40, 300, v);

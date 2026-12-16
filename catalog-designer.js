@@ -27,7 +27,7 @@ async function adminDesigner(head) {
   const designs = () => plan.cfg.designs ||= {}, common = () => CD.clean(plan.cfg.design), clean = d => CD.clean(d, { own: S.one });
   const own = id => S.owns[id] ||= { draft: CD.merge(common(), designs()[id]), dirty: false, undo: [] };   // the design of one drawing
   const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
-  let pagesN = 1, tool = false;
+  let pagesN = 1, tool = false, treeLines = [];   // treeLines: the printed lines of the structure on the page shown
 
   const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
   const onPage = { dwg: ['tree', 'drawing', 'band', 'heading', 'table', 'footer'], toc: ['band', 'toc', 'footer'] };
@@ -85,7 +85,7 @@ async function adminDesigner(head) {
         const out = await renderCatalogPdf({ ...plan, asm, rows, interactive: true, colored: true, photos: S.photos, revisions: S.revs }, plan.cfg.edition || new Date().toISOString().slice(0, 7), () => {}, { only: first, cache });
         const cv = $('#dscv'); if (!cv || location.hash !== here) return;
         const tmp = document.createElement('canvas'); pagesN = out.pages.length; S.pg = Math.min(S.pg, pagesN - 1); const pg = out.pages[S.pg]; await pdfPreview(tmp, pg, out.images, 1700); cv.width = tmp.width; cv.height = tmp.height; cv.getContext('2d').drawImage(tmp, 0, 0);
-        drawTop = pg.drawTop ?? null; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
+        drawTop = pg.drawTop ?? null; treeLines = pg.tree || []; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
         const n = CD.rows(D), lines = a?.items.length || 0;
         $('#dsinfo').textContent = isToc() ? `${CD.tocRows(PDF_DESIGN)} lines fit on one contents page.` : S.draft.table.on ? `${n} parts fit on one page${lines ? ` · this drawing has ${lines} → ${first.pages} page${first.pages > 1 ? 's' : ''}` : ''}.${faked ? ' The grey photos are examples.' : ''}` : 'The parts list is hidden: it will not be printed.';
         const pn = !isToc() && S.draft.table.on && CD.columns(D, { photos: S.photos, revisions: S.revs }).find(c => c.id === 'pn'), cut = pn && (a?.items || []).some(i => pdfTextW(i.partNo, D.table.size, !!i.subAssembly) > pn.max);
@@ -111,6 +111,9 @@ async function adminDesigner(head) {
       if (!el) { el = document.createElement('div'); el.className = 'dsbox dssup'; el.dataset.k = k; el.innerHTML = `<svg preserveAspectRatio="none" viewBox="0 0 10 10"><path d="M0 0L10 10M10 0L0 10"/></svg><b>Suppress area</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; o.append(el); }
       el.classList.toggle('sel', S.sel === k); place(el, rect(k));
     }
+    // tick box at the right of every line of the structure; without it the line is not printed
+    const T = S.draft.tree; $$('.dsline', o).forEach(x => x.remove());
+    if (!isToc() && T.on) for (const l of treeLines) if (!T.hide.includes(l.id)) { const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.className = 'dsline'; c.dataset.line = l.id; c.title = 'Untick: this line is not printed'; c.style.left = `calc(${(T.x + T.w) / CD.W * 100}% + 10px)`; c.style.top = (l.y + l.h / 2) / CD.H * 100 + '%'; o.append(c); }
     o.classList.toggle('tool', tool); $('#dssup').classList.toggle('pri', tool);
   };
 
@@ -141,6 +144,7 @@ async function adminDesigner(head) {
     };
     p.innerHTML = `<div class="dschips">${list.map(x => `<button type="button" class="${x === k ? 'on' : ''} ${S.draft[x].on === false ? 'off' : ''}" data-seg="${x}">${SEG[x]}</button>`).join('')}${sups().map(([x], i) => `<button type="button" class="${x === k ? 'on' : ''}" data-seg="${x}">☒ ${i + 1}</button>`).join('')}</div><h3>${isSup(k) ? 'Suppress area' : SEG[k]}</h3>
       ${r ? `<div class="dsxy">${[['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']].map(([a, l]) => `<label>${l} <input type="number" step="0.5" data-xy="${a}" value="${mm(r[a])}"></label>`).join('')}<span class="muted small">mm</span></div>` : ''}
+      ${k === 'tree' && !isToc() ? `<h4>Lines to print</h4>${catalogPath(plan, S.id).map(id => { const a = plan.asm.get(id) || {}; return `<label class="dsl"><span><b>${esc(a.number || id)}</b> ${esc(a.title || '')}</span><input type="checkbox" data-line="${esc(id)}" ${s.hide.includes(id) ? '' : 'checked'}></label>`; }).join('')}<p class="muted small">From the top level down to this drawing. Lines without a tick are not printed${S.one ? ' on this drawing' : ', on any drawing. Choose “Only this drawing” to leave them out only here'}.</p>` : ''}
       ${isSup(k) ? '<p class="muted small">Everything behind this rectangle is not printed, only on this drawing. Drag to move, drag the sides or corners to change the size.</p><button type="button" class="btn" data-supdel title="Delete key">🗑 Delete this area</button>' : F[k].map(field).join('')}
       ${k === 'footer' ? '<p class="muted small">{edition} {page} {product} {date} are filled in when the PDF is made.</p>' : ''}
       ${k === 'table' ? `<h4>Columns</h4><table class="dscols"><tr><th></th><th>Column</th><th>Title</th><th>Width</th><th>Align</th><th></th></tr>${S.draft.columns.map((c, i) => `<tr data-c="${i}"><td><input type="checkbox" data-cf="on" ${c.on ? 'checked' : ''} title="Show this column"></td><td>${COLN[c.id]}</td><td><input data-cf="title" maxlength="80" value="${esc(c.title)}"></td>
@@ -150,6 +154,7 @@ async function adminDesigner(head) {
   const onField = (e, done) => {
     const t = e.target, k = S.sel, s = seg(k), val = t.type === 'checkbox' ? t.checked : t.value;
     if (t.type === 'number' && (t.value === '' || !Number.isFinite(+t.value))) { if (done) panel(); return; }
+    if (t.dataset.line) return setLine(t.dataset.line, val);
     if (t.dataset.f) { const v = t.type === 'number' ? +val : val; if (s[t.dataset.f] === v) { if (done && t.type === 'number') panel(); return; } mark(k + t.dataset.f); s[t.dataset.f] = v;
       if (k === 'table' && t.dataset.f === 'size' && base) S.draft.columns.forEach((c, i) => { if (c.id !== 'photo' && base.cols[i]) c.w = base.cols[i] * Math.min(60, Math.max(4, v)) / base.size; }); }   // columns grow with the text
     else if (t.dataset.xy) { const a = t.dataset.xy, r = rect(k), v = +val * MM; if (Math.abs(r[a] - v) < 0.15) { if (done) panel(); return; } mark(k + a); r[a] = Math.max(a === 'w' ? minW(k) : a === 'h' ? minH(k) : 0, Math.min(v, a === 'w' ? CD.W - r.x : a === 'h' ? CD.H - r.y : a === 'x' ? CD.W - r.w : CD.H - r.h)); setRect(k, r); }
@@ -158,6 +163,8 @@ async function adminDesigner(head) {
     changed(done || t.type === 'checkbox');
   };
   const minW = k => isSup(k) ? 3 : 20, minH = k => isSup(k) ? 3 : 8;
+  const setLine = (id, on) => { const h = S.draft.tree.hide; if (on !== h.includes(id)) return; mark(); S.draft.tree.hide = on ? h.filter(x => x !== id) : [...h, id]; S.sel = 'tree'; changed(); };
+  $('#dsover').addEventListener('change', e => { if (e.target.dataset.line) setLine(e.target.dataset.line, e.target.checked); });
   const delSup = () => { if (!isSup(S.sel) || !seg(S.sel)) return; const i = +S.sel.slice(4); mark(); S.draft.suppress.splice(i, 1); S.sel = 'drawing'; changed(); };
   let base = null;
   const P = $('#dspanel'); P.addEventListener('focusin', e => { if (e.target.dataset.f === 'size') base = { size: S.draft.table.size, cols: S.draft.columns.map(c => c.w) }; }); P.oninput = e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e, false); }; P.onchange = e => onField(e, true);

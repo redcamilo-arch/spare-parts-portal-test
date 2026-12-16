@@ -1330,6 +1330,13 @@ function catalogTocEntries(on) {   // one line per assembly that has a page in t
   for (const r of on) if ((r.kind === 'dwg' || r.kind === 'bom') && !out.some(e => e.id === r.id)) out.push(r);
   return out;
 }
+/* the way from the top level down to this drawing (assembly ids); the first parent of every drawing in the product structure counts */
+function catalogPath({ rows, asm }, id) {
+  const up = new Map(), path = [];
+  for (const x of rows) if (x.id) for (const i of asm.get(x.id)?.items || []) if (i.subAssembly && i.subAssembly.id !== x.id && !up.has(i.subAssembly.id)) up.set(i.subAssembly.id, x.id);
+  for (; id && path.length < 25 && !path.includes(id); id = up.get(id)) path.unshift(id);
+  return path;
+}
 function catalogNumber(rows) {     // printed page numbers for the ticked pages
   const on = rows.filter(r => r.on); let p = 1;
   for (const r of rows) { r.page = null; r.pages = 0; }
@@ -1363,9 +1370,6 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     pg.text(pg.w / 2, 22, `Edition ${edition} · generated ${today}${ver ? ' · portal ' + ver : ''}`, { size: 7.5, color: '0.4 0.4 0.4', align: 'center' });
     pg.text(rm, 22, `Page ${no}`, { size: 8, bold: true, color: '0.25 0.25 0.25', align: 'right' });
   };
-  // structure: the first parent of every drawing in the product structure (rows are in structure order)
-  const parentOf = new Map();
-  for (const x of plan.rows) if (x.id) for (const i of asm.get(x.id)?.items || []) if (i.subAssembly && i.subAssembly.id !== x.id && !parentOf.has(i.subAssembly.id)) parentOf.set(i.subAssembly.id, x.id);
   const drawImg = async (pg, s, box, top = true) => {
     const k = await loadSheet(s), im = images[k], rv = sheetTurn(s), p = pg.image(k, im, box, rv === 90 ? 'cw' : rv === 270 ? 'ccw' : null, top, s.text), b = im.page;
     if (!b) return p;   // cropped: the place of the whole drawing, so that the balloons (0…1) find their spot
@@ -1388,37 +1392,29 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     const f = D.footer, t = f.text.replace(/\{edition\}/gi, edition).replace(/\{page\}/gi, no).replace(/\{product\}/gi, productName).replace(/\{date\}/gi, today); if (!f.on) return;
     pg.text(f.align === 'left' ? f.x : f.align === 'center' ? f.x + f.w / 2 : f.x + f.w, pg.h - f.y - f.h / 2 - f.size * 0.36, t, { size: f.size, color: C(f.color), align: f.align, maxW: f.w });
   };
-  const subsOf = x => [...new Set((x?.items || []).filter(i => i.subAssembly).map(i => i.subAssembly.id))];
   const spread = async r => {
     const D = designOf(r.id), LS_ROWS = CatalogDesign.rows(D);   // this drawing can have its own design
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     const sheets = mine.filter(x => x.kind === 'dwg'), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
-    // structure: path from the top (open) → this drawing (highlighted) → its sub-assemblies (and theirs, when there is room)
-    const path = []; for (let id = r.id, g = 0; id && g < 25 && !path.includes(id); id = parentOf.get(id), g++) path.unshift(id);
-    const entries = path.map((id, d) => ({ id, d, cur: id === r.id, open: id !== r.id || subsOf(a).length > 0 }));
-    const kids = subsOf(a), grandN = kids.reduce((t, k) => t + subsOf(asm.get(k)).length, 0), showGrand = kids.length + grandN <= 12;
-    for (const k of kids) {
-      const gk = subsOf(asm.get(k));
-      entries.push({ id: k, d: path.length, open: showGrand && gk.length > 0, closed: !showGrand && gk.length > 0 });
-      if (showGrand) for (const g of gk) entries.push({ id: g, d: path.length + 1, closed: subsOf(asm.get(g)).length > 0 });
-    }
+    // structure: the way from the top level down to this drawing (highlighted), without the lines that were unticked in the designer
+    const entries = catalogPath(plan, r.id).filter(id => !D.tree.hide.includes(id)).map((id, d) => ({ id, d, cur: id === r.id }));
     const T = D.tree, TB = D.table, G = D.drawing, HD = D.heading, cols = CatalogDesign.columns(D, { photos: plan.photos !== false, revisions: !!plan.revisions }), HH = CatalogDesign.headH(D), rh = TB.row;
     const MAXE = T.on ? Math.max(1, Math.floor(T.h / T.row + 1e-6)) : 0, shown = entries.slice(0, MAXE);
     for (let p = 0; p < r.pages; p++) {
       const pg = new PdfPage(PDF_H, PDF_W), H = pg.h, no = r.page + p;
 
       // structure tree (like the portal)
-      const TT = H - T.y, EH = T.row, TW = T.w * 0.5934, z = T.size / 8;
+      const TT = H - T.y, EH = T.row, z = T.size / 8, tx = e => T.x + 8 * z + e.d * 11 * z, numOf = e => asm.get(e.id)?.number || e.id;
+      const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size))) + 12 * z; pg.tree = [];   // the descriptions stand under each other
       shown.forEach((e, k) => {
-        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = T.x + 8 * z + e.d * 11 * z, info = asm.get(e.id) || {};
-        if (e.cur) pg.rect(T.x, y, TW, EH, C(T.activeBg));
+        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, right = T.x + T.w - 4, o = { size: T.size, color: C(e.cur ? T.active : T.color) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
+        if (e.cur) pg.rect(T.x, y, T.w, EH, C(T.activeBg));
         if (e.d) pg.line(x - 11 * z, y, x - 11 * z, y + EH, LINE, 0.6);     // guide line of the parent level
-        if (e.open) pg.poly([[x - 3 * z, cy + 1.8 * z], [x + 3 * z, cy + 1.8 * z], [x, cy - 2.4 * z]], GREY);
-        else if (e.closed) pg.poly([[x - 1.8 * z, cy + 3 * z], [x - 1.8 * z, cy - 3 * z], [x + 2.6 * z, cy]], GREY);
+        if (!e.cur) pg.poly([[x - 3 * z, cy + 1.8 * z], [x + 3 * z, cy + 1.8 * z], [x, cy - 2.4 * z]], GREY);
         else pg.circle(x, cy, 2.1 * z, GREY);
-        const label = e.d === 0 ? (info.number || e.id) : (info.title || info.number || e.id);
-        pg.text(x + 8 * z, cy - 0.35 * T.size, label, { size: T.size, color: C(e.cur ? T.active : T.color), maxW: Math.max(10, T.x + T.w - x - 8 * z) });
-        if (plan.interactive && !e.cur && firstPage.has(e.id)) pg.link(T.x, y, T.x + TW, y + EH, firstPage.get(e.id) - 1);
+        pg.text(x + 8 * z, cy - 0.35 * T.size, numOf(e), { ...o, maxW: Math.max(10, right - x - 8 * z) });
+        if (right - dx > 15) pg.text(dx, cy - 0.35 * T.size, info.title || '', { ...o, maxW: right - dx });
+        if (plan.interactive && !e.cur && firstPage.has(e.id)) pg.link(T.x, y, T.x + T.w, y + EH, firstPage.get(e.id) - 1);
       });
       let treeBottom = TT - shown.length * EH;
       if (T.on && entries.length > MAXE) { pg.text(T.x + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
