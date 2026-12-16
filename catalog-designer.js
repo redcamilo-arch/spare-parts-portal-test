@@ -61,7 +61,7 @@ async function adminDesigner(head) {
       <span class="dsmode" id="dsmode"><button type="button" data-ds="all" title="Changes count for all drawings of all products">All drawings</button><button type="button" data-ds="one" title="Changes count for this drawing only">Only this drawing</button></span>
       <button type="button" class="btn" id="dssup" data-ds="sup" title="Draw a rectangle on the page: everything behind it is not printed (only on this drawing)"><svg width="20" height="12" viewBox="0 0 20 12"><path d="M1 1h18v10H1zL19 11M19 1L1 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Suppress area</button>
       <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
-      <button class="btn" data-ds="undo" title="Ctrl+Z">↶ Undo</button><button class="btn" data-ds="save">Save design</button><button class="btn" data-ds="saveone" title="Saves the changes for the drawing shown, not for the others">Save drawing design</button></div>
+      <button class="btn" data-ds="undo" title="Ctrl+Z">↶ Undo</button><button class="btn" data-ds="save">Save design</button><button class="btn" data-ds="saveone" title="Saves the changes for the drawing shown, not for the others">Save drawing design</button><button class="btn" data-ds="resetone" title="Removes the own design of this drawing, with its suppressed areas: it looks like all other drawings again">↺ Reset drawing design</button></div>
     <div class="toolbar"><label class="small">Design name <input id="dsname" maxlength="80" style="width:180px"></label>
       <button class="btn sm" data-ds="file" title="Saves this design as a file on your computer">⬇ Save design file</button><button class="btn sm" data-ds="import" title="Opens a design file. You see it first; it is used for printing after “Save design”.">⬆ Import design file</button><button class="btn sm" data-ds="std">↺ Standard design</button><input type="file" id="dsf" accept=".json,application/json" hidden></div>
     <p class="muted small">Click a segment and drag it. Corner = make it bigger or smaller with its text; side = only change its room. Arrow keys move it (Shift = faster), Alt while dragging = no snapping. “Save design” = all drawings of all products; “Save drawing design” = only the drawing shown: what you do not change there keeps following the common design.</p>
@@ -123,7 +123,7 @@ async function adminDesigner(head) {
   const bar = () => { $('[data-ds=undo]').disabled = !S.undo.length; const sv = $('[data-ds=save]'), so = $('[data-ds=saveone]'), id = S.id, mine = S.owns[id]?.dirty;
     sv.textContent = S.all.dirty ? 'Save design •' : 'Save design'; sv.classList.toggle('pri', !S.one); sv.disabled = S.one; sv.title = S.one ? 'Choose “All drawings” to change the common design' : 'Saves the design for all drawings of all products';
     so.textContent = S.one && mine ? 'Save drawing design •' : 'Save drawing design'; so.classList.toggle('pri', S.one); so.disabled = !id; $('[data-ds=sup]').disabled = !id; $('[data-ds=one]').disabled = !id;
-    $('[data-ds=all]').classList.toggle('on', !S.one); $('[data-ds=one]').classList.toggle('on', S.one); $('#dsname').disabled = S.one; $('[data-ds=std]').textContent = S.one ? '↺ Same as all drawings' : '↺ Standard design';
+    $('[data-ds=all]').classList.toggle('on', !S.one); $('[data-ds=one]').classList.toggle('on', S.one); $('#dsname').disabled = S.one; $('[data-ds=std]').hidden = S.one; $('[data-ds=resetone]').disabled = !id || !(designs()[id] || mine);
     rowList();
     $('#dsnote').hidden = style !== 'portrait'; if (document.activeElement !== $('#dsname')) $('#dsname').value = S.draft.name; };
   const changed = (withPanel = true) => { S.dirty = true; S.draft = clean(S.draft); bar(); boxes(); if (withPanel) panel(); paint(); };
@@ -236,10 +236,17 @@ async function adminDesigner(head) {
     const c = e.target.closest('[data-ds]')?.dataset.ds; if (!c) return;
     if (c === 'undo') undo();
     if (c === 'import') $('#dsf').click();
-    if (c === 'std') { mark(); S.draft = S.one ? CD.clean(common(), { own: true }) : CD.std(); changed(); toast(S.one ? 'Like all other drawings — press Save drawing design to keep it, or Undo' : 'Standard design — press Save design to use it, or Undo'); }
+    if (c === 'std') { mark(); S.draft = CD.std(); changed(); toast('Standard design — press Save design to use it, or Undo'); }
     if (c === 'all' || c === 'one') mode(c === 'one');
     if (c === 'sup') { if (tool) { tool = false; return boxes(); } if (!S.one) { mode(true); toast('Suppressed areas belong to this drawing only'); } tool = true; boxes(); stage.focus({ preventScroll: true }); }
     if (c === 'pgm' || c === 'pgp') { S.pg = Math.min(pagesN - 1, Math.max(0, S.pg + (c === 'pgp' ? 1 : -1))); drawTop = null; panel(); boxes(); paint(); }
+    if (c === 'resetone') {
+      const id = S.id, a = plan.asm.get(id); if (!id || !confirm(`Reset the design of ${a?.number || id}${a?.title ? ' — ' + a.title : ''}? Its own design and its suppressed areas are removed; it follows the common design again.`)) return;
+      try {
+        if (designs()[id]) plan.cfg.designs = (await api('/api/admin/drawing-design', { body: { id, design: null } })).designs;
+        const o = own(id); o.undo.push(JSON.stringify(o.draft)); o.draft = CD.clean(common(), { own: true }); o.dirty = false; if (!$('#dsr')) return; mode(true); toast('Drawing design reset — Undo brings it back');
+      } catch (er) { toast(er.message); }
+    }
     if (c === 'saveone') {
       const id = S.id; if (!id) return;
       if (!S.one) {   // changed in the common design, but meant for this drawing only

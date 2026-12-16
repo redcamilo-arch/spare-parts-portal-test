@@ -461,3 +461,5 @@ dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-temp
 
 /* designer: which lines of the structure are printed */
 .dsline{position:absolute;transform:translateY(-50%);width:15px;height:15px;margin:0;z-index:6;cursor:pointer}#dsover.tool .dsline{pointer-events:none}.dsl{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:normal;margin:5px 0}
+
+[hidden]{display:none!important}
