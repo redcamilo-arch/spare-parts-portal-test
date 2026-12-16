@@ -42,14 +42,22 @@ async function adminDesigner(head) {
     bubbles: [['part', 'Part', 'c'], ['partRing', 'Part: ring', 'c'], ['sub', 'Sub-assembly', 'c'], ['subRing', 'Sub-assembly: ring', 'c'], ['size', 'Size in %', 'n']],
   };
   const COLN = { item: 'Item', photo: 'Photo', qty: 'Quantity', pn: 'Part number', rev: 'Revision', desc: 'Description', see: 'See page' };
-  const pagesOf = () => plan.rows.filter(r => r.kind === 'dwg' && r.sheet === 0 && !r.extra);
-  const opts = () => [...pagesOf().map(r => [r.key, `${r.number} — ${r.title}${designs()[r.id] ? ' ✎' : ''}${S.owns[r.id]?.dirty ? ' •' : ''}`]), ['toc', 'Contents page']];
-  const pickRow = () => { if (opts().some(o => o[0] === S.row)) return; const l = pagesOf(); S.row = (l.find(r => { const n = plan.asm.get(r.id)?.items.length; return n >= 8 && n <= 30; }) || l[0])?.key || 'toc'; };
+  // the pages that are ticked in Catalog PDF, in the order and with the page numbers of the PDF; a drawing and its parts list are one page
+  const opts = () => {
+    const rows = plan.rows.map(r => ({ ...r })), keep = PDF_STYLE, out = []; PDF_STYLE = style; catalogNumber(rows); PDF_STYLE = keep;
+    for (const r of rows.filter(r => r.on && r.pages !== undefined)) {
+      if (r.kind === 'toc') out.push({ key: 'toc', title: 'Contents page', number: '', from: r.page, to: r.page + r.pages - 1 });
+      else if (r.kind === 'dwg' || r.kind === 'bom') { const o = out.find(x => x.key === 'dwg:' + r.id), to = r.page + r.pages - 1; if (o) { if (r.pages) o.to = Math.max(o.to, to); } else out.push({ key: 'dwg:' + r.id, id: r.id, title: r.title, number: r.number, from: r.page, to }); }
+    }
+    return out.length ? out : [{ key: 'toc', title: 'Contents page', number: '', from: 0, to: 0 }];
+  };
+  const pageNo = o => !o.from ? '' : o.to > o.from ? `${o.from}–${o.to}` : `${o.from}`, marks = o => `${o.id && designs()[o.id] ? ' ✎' : ''}${o.id && S.owns[o.id]?.dirty ? ' •' : ''}`;
+  const pickRow = () => { const l = opts(); if (l.some(o => o.key === S.row)) return; const d = l.filter(o => o.id); S.row = (d.find(o => { const n = plan.asm.get(o.id)?.items.length; return n >= 8 && n <= 30; }) || d[0] || l[0]).key; };
   const isToc = () => S.row === 'toc', segs = () => isToc() ? onPage.toc : onPage.dwg;
   pickRow(); const ownFirst = () => { S.one = !!S.id && !!(designs()[S.id] || S.owns[S.id]); if (S.one) own(S.id); }; ownFirst();
 
   $('#view').innerHTML = `<div class="card">${head}
-    <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><select id="dsr" style="max-width:280px" title="✎ = this drawing has its own design · • = not saved yet"></select>
+    <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><span class="dspick"><button type="button" id="dsr" aria-haspopup="listbox" aria-expanded="false" title="The pages that are ticked in Catalog PDF · ✎ = own design · • = not saved yet"></button><div id="dsrpop" hidden><input id="dsrq" type="search" placeholder="Search page, number or name…" autocomplete="off" spellcheck="false"><div id="dsrl" role="listbox"></div><div class="muted small" id="dsrn"></div></div></span>
       <span class="dsmode" id="dsmode"><button type="button" data-ds="all" title="Changes count for all drawings of all products">All drawings</button><button type="button" data-ds="one" title="Changes count for this drawing only">Only this drawing</button></span>
       <button type="button" class="btn" id="dssup" data-ds="sup" title="Draw a rectangle on the page: everything behind it is not printed (only on this drawing)"><svg width="20" height="12" viewBox="0 0 20 12"><path d="M1 1h18v10H1zL19 11M19 1L1 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Suppress area</button>
       <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
@@ -69,9 +77,9 @@ async function adminDesigner(head) {
       do {
         again = false; PDF_STYLE = 'landscape'; PDF_DESIGN = S.one ? common() : CD.clean(S.draft); const D = S.one ? CD.clean(S.draft, { own: true }) : PDF_DESIGN;
         if (S.id) { if (S.one) PDF_OWN.set(S.id, D); else PDF_OWN.delete(S.id); }
-        const rows = plan.rows.map(r => ({ ...r, pics: [], rot: 0, on: r.on || r.key === S.row || r.kind === 'toc' })), row = rows.find(r => isToc() ? r.kind === 'toc' : r.key === S.row), asm = new Map(plan.asm);
+        const rows = plan.rows.map(r => ({ ...r, pics: [], rot: 0, on: r.on || r.kind === 'toc' })), row = rows.find(r => isToc() ? r.kind === 'toc' : r.id === S.id && r.on), asm = new Map(plan.asm);
         if (!row) break;
-        const a = asm.get(row.id), bom = rows.find(r => r.kind === 'bom' && r.id === row.id); if (bom) bom.on = true;
+        const a = asm.get(row.id);
         let faked = false; if (a && S.photos && !a.items.some(i => i.part?.image)) { faked = true; asm.set(row.id, { ...a, items: a.items.map(i => ({ ...i, part: { ...i.part, image: samplePic() } })) }); }
         const first = isToc() ? row : catalogGroup(rows.filter(r => r.on), row)[0];
         const out = await renderCatalogPdf({ ...plan, asm, rows, interactive: true, colored: true, photos: S.photos, revisions: S.revs }, plan.cfg.edition || new Date().toISOString().slice(0, 7), () => {}, { only: first, cache });
@@ -113,7 +121,7 @@ async function adminDesigner(head) {
     sv.textContent = S.all.dirty ? 'Save design •' : 'Save design'; sv.classList.toggle('pri', !S.one); sv.disabled = S.one; sv.title = S.one ? 'Choose “All drawings” to change the common design' : 'Saves the design for all drawings of all products';
     so.textContent = S.one && mine ? 'Save drawing design •' : 'Save drawing design'; so.classList.toggle('pri', S.one); so.disabled = !id; $('[data-ds=sup]').disabled = !id; $('[data-ds=one]').disabled = !id;
     $('[data-ds=all]').classList.toggle('on', !S.one); $('[data-ds=one]').classList.toggle('on', S.one); $('#dsname').disabled = S.one; $('[data-ds=std]').textContent = S.one ? '↺ Same as all drawings' : '↺ Standard design';
-    const opt = $('#dsr').selectedOptions[0], o = opt && opts().find(x => x[0] === S.row); if (o && opt.textContent !== o[1]) opt.textContent = o[1];
+    rowList();
     $('#dsnote').hidden = style !== 'portrait'; if (document.activeElement !== $('#dsname')) $('#dsname').value = S.draft.name; };
   const changed = (withPanel = true) => { S.dirty = true; S.draft = clean(S.draft); bar(); boxes(); if (withPanel) panel(); paint(); };
   const setRect = (k, r) => { const s = seg(k), was = rect(k); if (k === 'drawing' && s.under && Math.abs(r.y - was.y) > 0.3) s.under = false; Object.assign(s, r); };
@@ -244,11 +252,31 @@ async function adminDesigner(head) {
       for (const id in S.owns) { const o = S.owns[id]; if (!o.dirty) delete S.owns[id]; else { o.draft = CD.merge(common(), CD.diff(was, o.draft)); o.undo = []; } }   // what a drawing did not change follows the common design
       PDF_OWN = new Map(Object.entries(designs()).map(([id, d]) => [id, CD.merge(common(), d)])); bar(); toast('Design saved — Catalog PDF uses it now'); } catch (er) { toast(er.message); }
   };
-  const rowList = () => { $('#dsr').innerHTML = opts().map(([k, t]) => `<option value="${esc(k)}" ${k === S.row ? 'selected' : ''}>${esc(t)}</option>`).join(''); };
+  /* ---- list of pages with a search field ---- */
+  const plainText = t => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ø/g, 'o').replace(/æ/g, 'ae');
+  const pop = $('#dsrpop'), find = $('#dsrq'); let at = 0, hits = [];
+  function rowList() {
+    const o = opts().find(x => x.key === S.row); if (o) $('#dsr').innerHTML = `<b>${pageNo(o)}</b><span>${esc([o.number, o.title].filter(Boolean).join(' — '))}</span><i>${marks(o)}</i>`;
+    if (!pop.hidden) listRows(false);
+  }
+  function listRows(first = true) {
+    const all = opts(), w = plainText(find.value).split(/\s+/).filter(Boolean); hits = all.filter(o => { const t = plainText(`${pageNo(o)} ${o.number} ${o.title}`); return w.every(x => t.includes(x)); });
+    if (first) at = w.length ? 0 : Math.max(0, hits.findIndex(o => o.key === S.row)); at = Math.min(at, Math.max(0, hits.length - 1));
+    $('#dsrl').innerHTML = hits.map((o, i) => `<div role="option" data-o="${i}" class="${i === at ? 'at' : ''} ${o.key === S.row ? 'cur' : ''}"><b>${pageNo(o)}</b><span>${o.number ? `<small>${esc(o.number)}</small> ` : ''}${esc(o.title)}</span><i>${marks(o)}</i></div>`).join('') || '<p class="muted small">No page found</p>';
+    $('#dsrn').textContent = `${w.length ? `${hits.length} of ${all.length}` : all.length} pages · ticked in Catalog PDF`; $('#dsrl .at')?.scrollIntoView({ block: 'nearest' });
+  }
+  const openList = on => { pop.hidden = !on; $('#dsr').setAttribute('aria-expanded', on); if (on) { find.value = ''; listRows(); find.focus(); } };
+  const choose = o => { openList(false); $('#dsr').focus(); if (!o || o.key === S.row) return; S.row = o.key; S.pg = 0; tool = false; ownFirst(); lastKey = ''; show(); };
+  $('#dsr').onclick = () => openList(pop.hidden); find.oninput = () => listRows();
+  find.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, Math.min(hits.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1))); listRows(false); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (hits[at]) choose(hits[at]); } else if (e.key === 'Escape') { e.preventDefault(); openList(false); $('#dsr').focus(); }
+  };
+  $('#dsrl').onclick = e => { const x = e.target.closest('[data-o]'); if (x) choose(hits[+x.dataset.o]); };
+  const away = e => { if (!pop.isConnected) return document.removeEventListener('pointerdown', away); if (!pop.hidden && !e.target.closest('.dspick')) openList(false); }; document.addEventListener('pointerdown', away);
   const mode = one => { if (one && !S.id) return; tool = false; S.one = one; if (one) own(S.id); lastKey = ''; show(); };
   const show = () => { if (!segs().includes(S.sel) && !(isSup(S.sel) && S.one && seg(S.sel)) && !(S.sel === 'bubbles' && !isToc())) S.sel = isToc() ? 'toc' : 'table'; drawTop = null; bar(); boxes(); panel(); paint(); };
   $('#dsm').onchange = async e => { S.mid = e.target.value; plan = await catalogPlan(S.mid); style = PDF_STYLE; if (!$('#dsr')) return; S.row = ''; S.pg = 0; tool = false; pickRow(); ownFirst(); rowList(); show(); };
-  $('#dsr').onchange = e => { S.row = e.target.value; S.pg = 0; tool = false; ownFirst(); lastKey = ''; show(); };
   $('#dsph').onchange = e => { S.photos = e.target.checked; paint(); }; $('#dsrv').onchange = e => { S.revs = e.target.checked; paint(); };
   rowList(); show();
 }
