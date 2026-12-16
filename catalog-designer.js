@@ -35,7 +35,7 @@ async function adminDesigner(head) {
     band: [['on', 'Show', 'b'], ['bg', 'Background colour', 'c'], ['size', 'Product name: size', 'n'], ['color', 'Product name: colour', 'c'], ['label', 'Text beside it', 't'], ['labelSize', 'Text beside it: size', 'n'], ['labelColor', 'Text beside it: colour', 'c']],
     heading: [['on', 'Show', 'b'], ['size', 'Number: size', 'n'], ['color', 'Number: colour', 'c'], ['titleSize', 'Name: size', 'n'], ['titleColor', 'Name: colour', 'c']],
     table: [['on', 'Show', 'b'], ['size', 'Text size', 'n'], ['color', 'Text colour', 'c'], ['row', 'Row height (and photo size)', 'n'], ['headSize', 'Header: text size', 'n'], ['headBg', 'Header: background', 'c'], ['headColor', 'Header: text colour', 'c'], ['line', 'Lines', 'c'], ['see', '“p. 12” colour', 'c'], ['zebraOn', 'Every second row coloured', 'b'], ['zebra', 'Colour of those rows', 'c']],
-    tree: [['on', 'Show', 'b'], ['size', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c'], ['active', 'This drawing: text', 'c'], ['activeBg', 'This drawing: background', 'c']],
+    tree: [['on', 'Show', 'b'], ['size', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c']],
     drawing: [['on', 'Show', 'b'], ['under', 'Start directly under the structure', 'b']],
     footer: [['on', 'Show', 'b'], ['text', 'Text', 't'], ['size', 'Text size', 'n'], ['color', 'Text colour', 'c'], ['align', 'Alignment', 'a']],
     toc: [['title', 'Title', 't'], ['size', 'Title size', 'n'], ['textSize', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c']],

@@ -1396,7 +1396,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     const D = designOf(r.id), LS_ROWS = CatalogDesign.rows(D);   // this drawing can have its own design
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
     const sheets = mine.filter(x => x.kind === 'dwg'), items = mine.some(x => x.kind === 'bom') ? (a?.items || []) : [];
-    // structure: the way from the top level down to this drawing (highlighted), without the lines that were unticked in the designer
+    // structure: the way from the top level down to this drawing, without the lines that were unticked in the designer
     const entries = catalogPath(plan, r.id).filter(id => !D.tree.hide.includes(id)).map((id, d) => ({ id, d, cur: id === r.id }));
     const T = D.tree, TB = D.table, G = D.drawing, HD = D.heading, cols = CatalogDesign.columns(D, { photos: plan.photos !== false, revisions: !!plan.revisions }), HH = CatalogDesign.headH(D), rh = TB.row;
     const MAXE = T.on ? Math.max(1, Math.floor(T.h / T.row + 1e-6)) : 0, shown = entries.slice(0, MAXE);
@@ -1407,8 +1407,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       const TT = H - T.y, EH = T.row, z = T.size / 8, tx = e => T.x + 8 * z + e.d * 11 * z, numOf = e => asm.get(e.id)?.number || e.id;
       const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size))) + 12 * z; pg.tree = [];   // the descriptions stand under each other
       shown.forEach((e, k) => {
-        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, right = T.x + T.w - 4, o = { size: T.size, color: C(e.cur ? T.active : T.color) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
-        if (e.cur) pg.rect(T.x, y, T.w, EH, C(T.activeBg));
+        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, right = T.x + T.w - 4, o = { size: T.size, color: C(T.color) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
         if (e.d) pg.line(x - 11 * z, y, x - 11 * z, y + EH, LINE, 0.6);     // guide line of the parent level
         if (!e.cur) pg.poly([[x - 3 * z, cy + 1.8 * z], [x + 3 * z, cy + 1.8 * z], [x, cy - 2.4 * z]], GREY);
         else pg.circle(x, cy, 2.1 * z, GREY);

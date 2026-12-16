@@ -8,7 +8,7 @@
   const W = 841.89, H = 595.28;
   const STD = {
     name: 'Standard',
-    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', active: '#2663d9', activeBg: '#e6f0fc', hide: [] },
+    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', hide: [] },
     drawing: { on: true, under: true, x: 24, y: 285, w: 423, h: 286.28 },
     band: { on: true, x: 463, y: 16, w: 378.89, h: 48, bg: '#e3272b', color: '#ffffff', size: 16, label: 'SPARE PARTS LIST', labelColor: '#ffffff', labelSize: 10 },
     heading: { on: true, x: 477, y: 82, w: 336.89, h: 38, size: 17, color: '#000000', titleSize: 8.5, titleColor: '#66666b' },
