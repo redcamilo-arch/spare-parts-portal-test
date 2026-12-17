@@ -16,7 +16,7 @@
     table: { on: true, x: 477, y: 128, w: 336.89, h: 431, size: 8, row: 18, color: '#000000', headSize: 7.5, headBg: '#edf0f2', headColor: '#000000', line: '#dee0e6', zebraOn: false, zebra: '#f7f8fa', see: '#e3272b' },
     footer: { on: true, x: 620, y: 571.8, w: 193.89, h: 14, size: 7, color: '#8c9199', text: 'Edition {edition}   ·   Page {page}', align: 'right' },
     toc: { x: 36, y: 62, w: 769.89, h: 456, title: 'Contents', size: 18, color: '#000000', row: 16, textSize: 9.5 },
-    bubbles: { part: '#ffde57', partRing: '#c98a05', sub: '#87f0ab', subRing: '#17a34a', size: 100 },
+    bubbles: { part: '#ffde57', partRing: '#c98a05', sub: '#87f0ab', subRing: '#17a34a', size: 100, partOn: true, partRingOn: true, subOn: true, subRingOn: true },
     columns: [
       { id: 'item', on: true, w: 26, title: 'ITEM', align: 'left' }, { id: 'photo', on: true, w: 28, title: 'PHOTO', align: 'center' }, { id: 'qty', on: true, w: 24, title: 'QTY', align: 'center' },
       { id: 'pn', on: true, w: 60, title: 'PART NUMBER', align: 'left' }, { id: 'rev', on: true, w: 26, title: 'REV.', align: 'left' }, { id: 'desc', on: true, w: 130, title: 'DESCRIPTION', align: 'left' }, { id: 'see', on: true, w: 34, title: 'SEE PAGE', align: 'right' }],

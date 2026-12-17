@@ -1196,7 +1196,7 @@ class PdfPage {
   bubble(cx, cy, r, fill, stroke) {   // like the portal: see-through fill (/GA = 40 %) + solid ring
     const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
     const path = `${P(cx + r, cy)} m ${P(cx + r, cy + k)} ${P(cx + k, cy + r)} ${P(cx, cy + r)} c ${P(cx - k, cy + r)} ${P(cx - r, cy + k)} ${P(cx - r, cy)} c ${P(cx - r, cy - k)} ${P(cx - k, cy - r)} ${P(cx, cy - r)} c ${P(cx + k, cy - r)} ${P(cx + r, cy - k)} ${P(cx + r, cy)} c`;
-    this.d.push(['b', cx, cy, r, fill, stroke]); this.ops.push(`q /GA gs ${fill} rg ${path} f Q ${stroke} RG 0.9 w ${path} S`);
+    this.d.push(['b', cx, cy, r, fill, stroke]); this.ops.push([fill && `q /GA gs ${fill} rg ${path} f Q`, stroke && `${stroke} RG 0.9 w ${path} S`].filter(Boolean).join(' '));   // without colour (null): not printed
   }
   circle(cx, cy, r, fill) {
     const k = 0.5523 * r, P = (x, y) => `${pdfNum(x)} ${pdfNum(y)}`;
@@ -1482,7 +1482,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       if (plan.interactive && plan.colored && place) for (const h of s.hotspots || []) {
         const it = items.find(i => String(i.pos) === String(h.pos)) || (a?.items || []).find(i => String(i.pos) === String(h.pos)); if (!it) continue;
         const bx = place.x + h.x * place.w, by = place.y + place.h - h.y * place.h, rr = Math.max(4, 11 / 1000 * place.w) * bz;
-        if (it.subAssembly) pg.bubble(bx, by, rr, C(B.sub), C(B.subRing)); else pg.bubble(bx, by, rr, C(B.part), C(B.partRing));
+        const t = it.subAssembly ? 'sub' : 'part', fill = B[t + 'On'] ? C(B[t]) : null, ring = B[t + 'RingOn'] ? C(B[t + 'Ring']) : null; if (fill || ring) pg.bubble(bx, by, rr, fill, ring);
       }
       // bobbles: sub-assembly → its page; part → its line in the parts list
       if (plan.interactive && place) for (const h of s.hotspots || []) {
@@ -1641,7 +1641,7 @@ async function pdfPreview(cv, pg, images, width) {
     else if (c[0] === 'l') { g.strokeStyle = col(c[5]); g.lineWidth = Math.max(0.6, c[6] * k); g.beginPath(); g.moveTo(c[1] * k, Y(c[2])); g.lineTo(c[3] * k, Y(c[4])); g.stroke(); }
     else if (c[0] === 'p') { g.fillStyle = col(c[2]); g.beginPath(); c[1].forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, Y(p[1]))); g.fill(); }
     else if (c[0] === 'c') { g.beginPath(); g.arc(c[1] * k, Y(c[2]), c[3] * k, 0, 7); g.fillStyle = col(c[4]); g.fill(); }
-    else if (c[0] === 'b') { g.beginPath(); g.arc(c[1] * k, Y(c[2]), c[3] * k, 0, 7); g.globalAlpha = 0.4; g.fillStyle = col(c[4]); g.fill(); g.globalAlpha = 1; g.strokeStyle = col(c[5]); g.lineWidth = 0.9 * k; g.stroke(); }
+    else if (c[0] === 'b') { g.beginPath(); g.arc(c[1] * k, Y(c[2]), c[3] * k, 0, 7); if (c[4]) { g.globalAlpha = 0.4; g.fillStyle = col(c[4]); g.fill(); g.globalAlpha = 1; } if (c[5]) { g.strokeStyle = col(c[5]); g.lineWidth = 0.9 * k; g.stroke(); } }
   }
 }
 /* picture file → JPEG for a page (max 2400 px) */

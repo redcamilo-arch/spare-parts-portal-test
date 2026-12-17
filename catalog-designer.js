@@ -40,7 +40,7 @@ async function adminDesigner(head) {
     watermark: [['on', 'Print the watermark', 'b'], ['strength', 'Visibility', 's'], ['gray', 'Grey instead of colours', 'b'], ['auto', 'As big as the drawing, centred', 'b']],
     footer: [['on', 'Show', 'b'], ['text', 'Text', 't'], ['size', 'Text size', 'n'], ['color', 'Text colour', 'c'], ['align', 'Alignment', 'a']],
     toc: [['title', 'Title', 't'], ['size', 'Title size', 'n'], ['textSize', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c']],
-    bubbles: [['part', 'Part', 'c'], ['partRing', 'Part: ring', 'c'], ['sub', 'Sub-assembly', 'c'], ['subRing', 'Sub-assembly: ring', 'c'], ['size', 'Size in %', 'n']],
+    bubbles: [['part', 'Part', 'c', 'partOn'], ['partRing', 'Part: ring', 'c', 'partRingOn'], ['sub', 'Sub-assembly', 'c', 'subOn'], ['subRing', 'Sub-assembly: ring', 'c', 'subRingOn'], ['size', 'Size in %', 'n']],
   };
   const COLN = { item: 'Item', photo: 'Photo', qty: 'Quantity', pn: 'Part number', rev: 'Revision', desc: 'Description', see: 'See page' };
   // the pages that are ticked in Catalog PDF, in the order and with the page numbers of the PDF; a drawing and its parts list are one page
@@ -162,9 +162,10 @@ async function adminDesigner(head) {
   const panel = () => {
     if (isSup(S.sel) && (!S.one || !sups().some(q => q[0] === S.sel))) S.sel = isToc() ? 'toc' : 'table';
     const k = S.sel, s = seg(k), p = $('#dspanel'), list = [...segs(), ...(isToc() ? [] : ['bubbles'])], r = k === 'bubbles' ? null : rect(k);
-    const field = ([key, label, kind]) => {
+    const field = ([key, label, kind, tick]) => {   // tick: the part of the page that this colour belongs to can be left out
       const v = s[key], at = `data-f="${key}" data-kind="${kind}"`;
       if (kind === 's') return `<label class="dsf"><span>${label}</span><span class="dsrange"><input type="range" min="2" max="60" step="1" ${at} value="${v}"><output>${v} %</output></span></label>`;
+      if (tick) return `<div class="dsf ${s[tick] ? '' : 'dsoff'}"><label><input type="checkbox" data-f="${tick}" data-kind="b" title="Without a tick it is not printed" ${s[tick] ? 'checked' : ''}> ${label}</label><input type="color" ${at} value="${v}" aria-label="${label}: colour" ${s[tick] ? '' : 'disabled'}></div>`;
       return kind === 'b' ? `<label class="dsf"><span>${label}</span><input type="checkbox" ${at} ${v ? 'checked' : ''}></label>`
         : kind === 'c' ? `<label class="dsf"><span>${label}</span><input type="color" ${at} value="${v}"></label>`
         : kind === 'n' ? `<label class="dsf"><span>${label}</span><input type="number" step="${key === 'size' && k === 'bubbles' ? 10 : 0.5}" ${at} value="${v}"></label>`
