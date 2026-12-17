@@ -1215,6 +1215,11 @@ class PdfPage {
     this.imgs.add(k); this.gs.GW = `/ca ${alpha}`; this.d[this.slot[1]] = ['i', k, x, y, w, h, null, { alpha }];
     this.ops[this.slot[0]] = `q /GW gs ${pdfNum(w)} 0 0 ${pdfNum(h)} ${pdfNum(x)} ${pdfNum(y)} cm /Im${k} Do Q`;
   }
+  // suppressed areas are white: the watermark is laid over them once more, only inside these areas (together, so that it is not darker where two overlap)
+  markOver(areas) {
+    const i = this.d[this.slot[1]]; this.d.push([...i.slice(0, 7), { ...i[7], clip: areas }]);
+    this.ops.push(`q ${areas.map(a => a.map(pdfNum).join(' ') + ' re').join(' ')} W n ${this.ops[this.slot[0]]} Q`);
+  }
   // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
   // text: words of the original PDF page, written invisibly over its picture → can be searched and copied
   image(k, im, box, rot = null, top = false, text = null) {
@@ -1486,7 +1491,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         const pp = Math.floor(idx / LS_ROWS), ry = top - ((idx % LS_ROWS) + 1) * rh;
         pg.link(bx - rr, by - rr, bx + rr, by + rr, r.page + pp - 1, [TB.x - 8, ry + rh + 70, 2]);
       }
-      footR(pg, no, D); for (const q of D.suppress || []) if (q.p === p) pg.suppress(q.x, H - q.y - q.h, q.w, q.h);
+      footR(pg, no, D); const gone = (D.suppress || []).filter(q => q.p === p).map(q => [q.x, H - q.y - q.h, q.w, q.h]); for (const q of gone) pg.suppress(...q); if (mark >= 0 && gone.length) pg.markOver(gone);
       pages.push(pg);
     }
   };
@@ -1627,7 +1632,7 @@ async function pdfPreview(cv, pg, images, width) {
     if (c[0] === 'i') {
       const [, i, x, y, w, h, rot, look] = c, im = images[i]; im.bmp ||= await createImageBitmap(new Blob([im.bytes], { type: 'image/jpeg' }));
       const side = rot === 'cw' || rot === 'ccw', W = (side ? h : w) * k, H = (side ? w : h) * k;
-      g.save(); g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; if (look?.alpha) g.globalAlpha = look.alpha; if (look?.multiply) g.globalCompositeOperation = 'multiply'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
+      g.save(); if (look?.clip) { g.beginPath(); for (const [a, b, cw, ch] of look.clip) g.rect(a * k, Y(b + ch), cw * k, ch * k); g.clip(); } g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; if (look?.alpha) g.globalAlpha = look.alpha; if (look?.multiply) g.globalCompositeOperation = 'multiply'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
     } else if (c[0] === 't') { const [, x, y, t, size, bold, color, w] = c; if (!t) continue; g.fillStyle = col(color); g.font = `${bold ? 'bold ' : ''}${size * k}px Helvetica, Arial, sans-serif`; g.fillText(t, x * k, Y(y), w * k * 1.04 || undefined); }
     else if (c[0] === 'r') { g.fillStyle = col(c[5]); g.fillRect(c[1] * k, Y(c[2] + c[4]), c[3] * k, c[4] * k); }
     else if (c[0] === 'l') { g.strokeStyle = col(c[5]); g.lineWidth = Math.max(0.6, c[6] * k); g.beginPath(); g.moveTo(c[1] * k, Y(c[2])); g.lineTo(c[3] * k, Y(c[4])); g.stroke(); }
