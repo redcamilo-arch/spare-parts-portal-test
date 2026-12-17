@@ -704,7 +704,7 @@ async function adminDrawings(head) {
     ${sheet ? '<button type="button" class="btn" id="chgdrw" title="Put another drawing in place of this one; you choose whether the balloons stay">⇄ Change drawing…</button>' : ''}<label class="btn">🖼 Add sheet to this revision<input type="file" id="aimg" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden></label><button type="button" class="btn" id="newrev">📄 New revision…</button></div>
     <div class="toolbar">${sheet ? '<button type="button" class="btn ocrbtn" id="ocrgo" title="Reads the numbers printed on the drawing and puts the balloons of the parts list on them. No AI; nothing leaves this computer.">🔎 OCR recognition</button>' : ''}<button type="button" class="btn" id="areab" title="Select balloons with a rectangle and move them together">⬚ Select area</button><button type="button" class="btn" id="selall" title="Ctrl+A">Select all</button><span class="small muted" id="selinfo"></span><span class="grow"></span><button type="button" class="btn" data-act="hdel" title="Delete the selected balloons (Delete key)">🗑 Delete balloon</button><button type="button" class="btn" data-act="hundo" title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" class="btn" data-act="hdiscard">Discard changes</button><button class="btn pri" data-act="hsave">Save balloons + revisions</button></div>
     ${sheet ? `<div class="toolbar cropbar"><label title="Cuts the drawing for the Catalog PDF: the object fills the page. The drawing itself is not changed."><input type="checkbox" id="cropon"> <b>Crop</b></label>
-      <label title="Distance between the red and the blue rectangle. The blue rectangle is the page. (Long side of the drawing = 297 mm)">Frame <input type="number" id="cropmm" min="0" max="100" step="1" value="${crop?.mm ?? 10}"> mm</label>
+      <label title="Distance between the red and the blue rectangle. The blue rectangle is the page. (Long side of the drawing = 297 mm)">Frame <input type="number" id="cropmm" min="0" max="100" step="1" value="${crop?.mm ?? cropStd()}"> mm</label><button type="button" class="btn sm" id="cropdef"></button>
       <button type="button" class="btn" id="cropreset" title="Removes the crop: the whole drawing again">↺ Reset to original</button>
       <label id="cropcl" title="Title block, drawing number and tables inside the red rectangle are left white"><input type="checkbox" id="cropclean"> Hide title block and parts list</label><span class="small muted" id="cropinfo"></span></div>` : ''}
     <div id="ocrbox"></div>
@@ -724,7 +724,7 @@ async function adminDrawings(head) {
     $('#hpl').innerHTML = a.items.map(i => `<tr class="click ${i.pos === curPos ? 'pick' : ''}" data-hpos="${i.pos}"><td><b>${i.pos}</b></td><td class="small">${esc(i.partNo)} ${esc(i.part?.description)}${i.subAssembly ? ' <span class="badge b-asm">📂 linked</span>' : ''}</td><td>${revSelect(i.partNo, lineRevs[i.pos] ?? i.rev ?? '', drawings, `class="lrev" data-pos="${i.pos}"`)}</td><td class="nowrap">${(n => n ? `<b title="${n} balloon${n > 1 ? 's' : ''}">●${n > 1 ? n : ''}</b> <button type="button" class="lnk hclr" data-clr="${i.pos}" title="Remove all balloons of this line">✖</button>` : '<span class="badge b-warn">missing</span>')(hs.filter(h => h.pos === i.pos).length)}</td></tr>`).join('');
     highlight(curPos);
     if (sheet) {
-      const on = !!crop?.on, m = $('#cropmm'); $('#cropon').checked = on; if (document.activeElement !== m) m.value = crop?.mm ?? m.value; $('#cropreset').disabled = !crop; $('#cropcl').hidden = !on || !crop.hide.length; $('#cropclean').checked = !!crop?.clean;
+      const on = !!crop?.on, m = $('#cropmm'); $('#cropon').checked = on; if (document.activeElement !== m) m.value = crop?.mm ?? m.value; cropDefBtn(); $('#cropreset').disabled = !crop; $('#cropcl').hidden = !on || !crop.hide.length; $('#cropclean').checked = !!crop?.clean;
       $('#cropinfo').textContent = on ? 'Drag the red sides or corners. Blue = the page in the Catalog PDF.' : '';
     }
     const dirty = snap() !== saved; $('[data-act=hdel]').disabled = !sels.size; $('[data-act=hdel]').textContent = sels.size > 1 ? `🗑 Delete ${sels.size} balloons` : '🗑 Delete balloon'; $('#selinfo').textContent = sels.size > 1 ? `${sels.size} selected — drag one to move all` : ''; $('#areab').classList.toggle('pri', area); ocrPanel(); $('[data-act=hundo]').disabled = !undo.length; $('[data-act=hdiscard]').disabled = !dirty;
@@ -762,9 +762,10 @@ async function adminDrawings(head) {
   };
   const doUndo = () => { if (!undo.length) return; const was = crop?.on; back(undo.pop()); if (was !== crop?.on) $('#draw')._vb = null; only(-1); paint(); };
   /* ---- crop for the Catalog PDF ---- */
+  const cropDefBtn = () => { const b = $('#cropdef'); if (!b) return; const v = parseFloat($('#cropmm').value), is = v === cropStd(); b.disabled = is || !(v >= 0 && v <= 100); b.textContent = is ? '★ Default' : '☆ Save as default'; b.title = is ? 'New crops start with this frame' : `New crops start with this frame (now ${cropStd()} mm). Crops that are already made do not change.`; };
   const cropOn = async on => {
     if (!on) { $('#draw')._vb = null; return change(() => { crop.on = false; }); }
-    const mm = Math.min(100, Math.max(0, +($('#cropmm').value || 10)));
+    const mm = Math.min(100, Math.max(0, +($('#cropmm').value || cropStd())));
     if (crop) { $('#draw')._vb = null; return change(() => { crop.on = true; crop.mm = mm; }); }   // the rectangle as it was left
     try {
       const im = await sheetGray(sheet, 1700), r = BalloonOcr.autoCrop(im.g, im.W, im.H, { marks: hs.filter(h => h.st !== 'place') }); if (!$('#cropon')) return;
@@ -775,9 +776,10 @@ async function adminDrawings(head) {
   if (sheet) {
     $('#cropon').onchange = e => { e.target.blur(); cropOn(e.target.checked); };
     $('#cropclean').onchange = e => { e.target.blur(); const v = e.target.checked; change(() => { crop.clean = v; }); };
-    $('#cropmm').oninput = e => { const v = parseFloat(e.target.value); if (!crop || !(v >= 0)) return; const mm = Math.min(100, v); if (mm !== crop.mm) { $('#draw')._vb = null; change(() => { crop.mm = mm; }); } };
-    $('#cropmm').onblur = e => { const v = parseFloat(e.target.value); e.target.value = crop?.mm ?? (v >= 0 ? Math.min(100, v) : 10); };
-    $('#cropreset').onclick = () => { $('#draw')._vb = null; $('#cropmm').value = 10; change(() => { crop = null; }); $('#cropmm').value = 10; };
+    $('#cropdef').onclick = async () => { const mm = parseFloat($('#cropmm').value); try { SETTINGS.cropMm = (await api('/api/admin/crop-default', { body: { mm } })).mm; cropDefBtn(); toast(`${SETTINGS.cropMm} mm is now the default frame`); } catch (er) { toast(er.message); } };
+    $('#cropmm').oninput = e => { cropDefBtn(); const v = parseFloat(e.target.value); if (!crop || !(v >= 0)) return; const mm = Math.min(100, v); if (mm !== crop.mm) { $('#draw')._vb = null; change(() => { crop.mm = mm; }); } };
+    $('#cropmm').onblur = e => { const v = parseFloat(e.target.value); e.target.value = crop?.mm ?? (v >= 0 ? Math.min(100, v) : cropStd()); cropDefBtn(); };
+    $('#cropreset').onclick = () => { $('#draw')._vb = null; $('#cropmm').value = cropStd(); change(() => { crop = null; }); $('#cropmm').value = cropStd(); cropDefBtn(); };
   }
   document.onkeydown = e => {
     if (!$('#hpl')) { document.onkeydown = null; return; }   // left the editor
@@ -809,7 +811,7 @@ async function adminDrawings(head) {
     if (e.target.closest('#selall')) { sels = new Set(hs.keys()); return paint(); }
     if (e.target.closest('[data-act=hdel]')) return delSel();
     if (e.target.closest('[data-act=hundo]')) return doUndo();
-    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved changes of balloons and crop?')) { undo.length = 0; $('#draw')._vb = null; back(saved); if (!crop && $('#cropmm')) $('#cropmm').value = 10; ocr = zone = null; only(-1); paint(); } return; }
+    if (e.target.closest('[data-act=hdiscard]')) { if (confirm('Discard all unsaved changes of balloons and crop?')) { undo.length = 0; $('#draw')._vb = null; back(saved); if (!crop && $('#cropmm')) $('#cropmm').value = cropStd(); ocr = zone = null; only(-1); paint(); } return; }
     const tr = e.target.closest('tr[data-hpos]'); if (tr && !e.target.closest('input')) { curPos = +tr.dataset.hpos; only(-1); paint(); }
     if (e.target.closest('[data-act=hsave]')) {
       const w = hs.filter(h => h.st === 'place').length; if (w && !confirm(`${w} red balloon(s) are still waiting on the paper. Save them where they are? (Cancel: go back and place them)`)) return;
@@ -1161,6 +1163,7 @@ const designOf = id => PDF_OWN.get(id) || PDF_DESIGN;
 const BOM_ROWS = 44, TOC_ROWS = 40;
 // interior pages: 'landscape' = one page per drawing with structure | drawing | parts list; 'portrait' = drawing page + parts list page
 let PDF_STYLE = 'landscape';
+const cropStd = () => SETTINGS?.cropMm ?? 5;   // frame in mm for new crops
 const pdfNum = v => String(Math.round(v * 100) / 100);
 function pdfStr(s) {   // WinAnsi literal string (Danish æøå work; unknown characters become ?)
   const map = { '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '€': 0x80, '…': 0x85 };

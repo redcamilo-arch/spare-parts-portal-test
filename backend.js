@@ -418,6 +418,10 @@ window.STATIC_SITE = true;
     if (p === '/api/admin/catalog-design' && M === 'POST') {   // Catalog Designer: one design for all products (null = standard)
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
     }
+    if (p === '/api/admin/crop-default' && M === 'POST') {   // frame in mm for new crops
+      need(u, 'admin.drawings'); if (typeof b.mm !== 'number' || !(b.mm >= 0 && b.mm <= 100)) throw err(400, 'The frame must be 0 to 100 mm');
+      db.settings.cropMm = Math.round(b.mm * 10) / 10; save(); return { mm: db.settings.cropMm };
+    }
     if (p === '/api/admin/watermark' && M === 'POST') {   // picture behind the drawings (null = none)
       need(u, 'admin.settings'); if (b.image !== null && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
       if (b.image) db.settings.watermark = b.image; else delete db.settings.watermark; save(); return { image: b.image };

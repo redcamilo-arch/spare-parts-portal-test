@@ -25,6 +25,7 @@ const TOOLS = [
   ['Drawings and balloons', [
     ['ocr', '🔎 OCR recognition', 'Reads the numbers on the drawing and places the balloons', '#ocrgo,#ocrbox'],
     ['crop', 'Crop', 'Frame around the object, for the Catalog PDF', '.cropbar'],
+    ['cropdef', '☆ Save as default (crop frame)', 'Button beside the frame in mm', '#cropdef'],
     ['selarea', '⬚ Select area / Select all', 'Move or delete many balloons together', '#areab,#selall'],
     ['chgdrw', '⇄ Change drawing', 'Puts another drawing in place of this one', '#chgdrw'],
     ['addsheet', '🖼 Add sheet to this revision', '', 'label:has(>#aimg)'],
