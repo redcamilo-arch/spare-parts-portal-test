@@ -418,6 +418,11 @@ window.STATIC_SITE = true;
     if (p === '/api/admin/catalog-design' && M === 'POST') {   // Catalog Designer: one design for all products (null = standard)
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
     }
+    if (p === '/api/admin/error-check' && M === 'POST') { need(u, 'admin.settings'); db.settings.errorCheck = ErrorCheck.change(db.settings.errorCheck, b); save(); return structuredClone(db.settings.errorCheck); }
+    if (p === '/api/admin/describe' && M === 'POST') {   // error check: write a missing description
+      need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text); if (!l) throw err(400, 'Write a description that is not the number');
+      for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
+    }
     if (p === '/api/admin/crop-default' && M === 'POST') {   // frame in mm for new crops
       need(u, 'admin.drawings'); if (typeof b.mm !== 'number' || !(b.mm >= 0 && b.mm <= 100)) throw err(400, 'The frame must be 0 to 100 mm');
       db.settings.cropMm = Math.round(b.mm * 10) / 10; save(); return { mm: db.settings.cropMm };

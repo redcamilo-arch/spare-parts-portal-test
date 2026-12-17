@@ -5,7 +5,7 @@
    ========================================================= */
 const DESIGNER = {
   all: { draft: null, dirty: false, undo: [] }, owns: {}, one: false,   // the common design · designs of single drawings (by assembly id) · which of them is being changed
-  sel: 'table', mid: '', row: '', pg: 0, photos: true, revs: true,
+  sel: 'table', mid: '', row: '', pg: 0, photos: true, revs: true, errors: true, errOpen: true, errAt: 0,   // errors: warnings on · errOpen: the pop-up is shown · errAt: which error
   get id() { return this.row.startsWith('dwg:') ? this.row.split(':')[1] : ''; },
   get cur() { return this.one && this.owns[this.id] || this.all; },
   get draft() { return this.cur.draft; }, set draft(v) { this.cur.draft = v; }, get dirty() { return this.cur.dirty; }, set dirty(v) { this.cur.dirty = v; }, get undo() { return this.cur.undo; },
@@ -27,7 +27,7 @@ async function adminDesigner(head) {
   const designs = () => plan.cfg.designs ||= {}, common = () => CD.clean(plan.cfg.design), clean = d => CD.clean(d, { own: S.one });
   const own = id => S.owns[id] ||= { draft: CD.merge(common(), designs()[id]), dirty: false, undo: [] };   // the design of one drawing
   const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one && toolOn('suppress') ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
-  let pagesN = 1, tool = false, around = null, treeLines = [];   // treeLines: the printed lines of the structure on the page shown
+  let pagesN = 1, tool = false, around = null, spots = new Map(), errs = [], flags = new Map(), treeLines = [];   // treeLines: the printed lines of the structure on the page shown
 
   const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', watermark: 'Watermark', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
   const onPage = { dwg: ['tree', 'drawing', 'watermark', 'band', 'heading', 'table', 'footer'], toc: ['band', 'toc', 'footer'] };
@@ -52,7 +52,8 @@ async function adminDesigner(head) {
     }
     return out.length ? out : [{ key: 'toc', title: 'Contents page', number: '', from: 0, to: 0 }];
   };
-  const pageNo = o => !o.from ? '' : o.to > o.from ? `${o.from}–${o.to}` : `${o.from}`, marks = o => `${o.id && designs()[o.id] ? ' ✎' : ''}${o.id && S.owns[o.id]?.dirty ? ' •' : ''}`;
+  const errOn = () => S.errors && toolOn('errcheck'), errCount = id => { if (!errOn()) return 0; if (!flags.has(id)) flags.set(id, catalogErrors(plan, id, designOf(id), 'designer', { photos: S.photos }).length); return flags.get(id); };
+  const pageNo = o => !o.from ? '' : o.to > o.from ? `${o.from}–${o.to}` : `${o.from}`, marks = o => `${o.id && errCount(o.id) ? `<em title="Errors found">⚠ ${errCount(o.id)}</em>` : ''}${o.id && designs()[o.id] ? ' ✎' : ''}${o.id && S.owns[o.id]?.dirty ? ' •' : ''}`;
   const pickRow = () => { const l = opts(); if (l.some(o => o.key === S.row)) return; const d = l.filter(o => o.id); S.row = (d.find(o => { const n = plan.asm.get(o.id)?.items.length; return n >= 8 && n <= 30; }) || d[0] || l[0]).key; };
   const isToc = () => S.row === 'toc', segs = () => isToc() ? onPage.toc : onPage.dwg.filter(k => k !== 'watermark' || toolOn('watermark'));
   pickRow(); const ownFirst = () => { S.one = toolOn('owndesign') && !!S.id && !!(designs()[S.id] || S.owns[S.id]); if (S.one) own(S.id); }; ownFirst();
@@ -62,6 +63,7 @@ async function adminDesigner(head) {
       <span class="dsmode" id="dsmode"><button type="button" data-ds="all" title="Changes count for all drawings of all products">All drawings</button><button type="button" data-ds="one" title="Changes count for this drawing only">Only this drawing</button></span>
       <button type="button" class="btn" id="dssup" data-ds="sup" title="Draw a rectangle on the page: everything behind it is not printed (only on this drawing)"><svg width="20" height="12" viewBox="0 0 20 12"><path d="M1 1h18v10H1zL19 11M19 1L1 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Suppress area</button>
       <label class="dswm" id="dswm" title="Picture behind the drawing, almost invisible. Upload, change and download it in the panel at the right."><input type="checkbox" id="dswmon"> Watermark</label>
+      <span class="dserrbar" id="dserr"><label title="Shows the mistakes found on this page. The rules are in Administration › Error check."><input type="checkbox" id="dserron" ${S.errors ? 'checked' : ''}> ⚠ Show errors</label><span id="dserrnav"><button type="button" data-ds="errp" title="Previous error">‹</button><b id="dserrn"></b><button type="button" data-ds="errn" title="Next error">›</button></span></span>
       <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
       <button class="btn" data-ds="undo" title="Ctrl+Z">↶ Undo</button><button class="btn" data-ds="save">Save design</button><button class="btn" data-ds="saveone" title="Saves the changes for the drawing shown, not for the others">Save drawing design</button><button class="btn" data-ds="resetone" title="Removes the own design of this drawing, with its suppressed areas: it looks like all other drawings again">↺ Reset drawing design</button></div>
     <div class="toolbar"><label class="small">Design name <input id="dsname" maxlength="80" style="width:180px"></label>
@@ -82,13 +84,13 @@ async function adminDesigner(head) {
         const rows = plan.rows.map(r => ({ ...r, pics: [], rot: 0, on: r.on || r.kind === 'toc' })), row = rows.find(r => isToc() ? r.kind === 'toc' : r.id === S.id && r.on), asm = new Map(plan.asm);
         if (!row) break;
         const a = asm.get(row.id);
-        let faked = false; if (a && S.photos && !a.items.some(i => i.part?.image)) { faked = true; asm.set(row.id, { ...a, items: a.items.map(i => ({ ...i, part: { ...i.part, image: samplePic() } })) }); }
+        let faked = false; if (a && S.photos && !(errOn() && ErrorCheck.on(SETTINGS.errorCheck, 'photo', 'designer')) && !a.items.some(i => i.part?.image)) { faked = true; asm.set(row.id, { ...a, items: a.items.map(i => ({ ...i, part: { ...i.part, image: samplePic() } })) }); }
         const first = isToc() ? row : catalogGroup(rows.filter(r => r.on), row)[0];
         const out = await renderCatalogPdf({ ...plan, asm, rows, interactive: true, colored: true, photos: S.photos, revisions: S.revs }, plan.cfg.edition || new Date().toISOString().slice(0, 7), () => {}, { only: first, cache });
         const cv = $('#dscv'); if (!cv || location.hash !== here) return;
         const tmp = document.createElement('canvas'); pagesN = out.pages.length; S.pg = Math.min(S.pg, pagesN - 1); const pg = out.pages[S.pg]; await pdfPreview(tmp, pg, out.images, 1700); cv.width = tmp.width; cv.height = tmp.height; cv.getContext('2d').drawImage(tmp, 0, 0);
-        drawTop = pg.drawTop ?? null; around = pg.around || null; treeLines = pg.tree || []; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
-        const n = CD.rows(D), lines = a?.items.length || 0;
+        drawTop = pg.drawTop ?? null; around = pg.around || null; spots = pg.spots || new Map(); treeLines = pg.tree || []; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
+        flags.clear(); errPaint(); rowList(); const n = CD.rows(D), lines = a?.items.length || 0;
         $('#dsinfo').textContent = isToc() ? `${CD.tocRows(PDF_DESIGN)} lines fit on one contents page.` : S.draft.table.on ? `${n} parts fit on one page${lines ? ` · this drawing has ${lines} → ${first.pages} page${first.pages > 1 ? 's' : ''}` : ''}.${faked ? ' The grey photos are examples.' : ''}` : 'The parts list is hidden: it will not be printed.';
         const pn = !isToc() && S.draft.table.on && CD.columns(D, { photos: S.photos, revisions: S.revs }).find(c => c.id === 'pn'), cut = pn && (a?.items || []).some(i => pdfTextW(i.partNo, D.table.size, !!i.subAssembly) > pn.max);
         $('#dswarn').hidden = !cut;
@@ -118,6 +120,34 @@ async function adminDesigner(head) {
     if (!isToc() && T.on) for (const l of treeLines) if (!T.hide.includes(l.id)) { const c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; c.className = 'dsline'; c.dataset.line = l.id; c.title = 'Untick: this line is not printed'; c.style.left = `calc(${(T.x + T.w) / CD.W * 100}% + 10px)`; c.style.top = (l.y + l.h / 2) / CD.H * 100 + '%'; o.append(c); }
     o.classList.toggle('tool', tool); $('#dssup').classList.toggle('pri', tool);
   };
+
+  /* ---- error check: red frames on the page, one pop-up with an arrow ---- */
+  const errPaint = () => {
+    const o = $('#dsover'); if (!o) return; $$('.dserr,.dspop,.dsarr', o).forEach(x => x.remove());
+    errs = errOn() && !isToc() ? catalogErrors(plan, S.id, designOf(S.id), 'designer', { photos: S.photos }) : []; S.errAt = Math.max(0, Math.min(S.errAt, errs.length - 1));
+    $('#dserrnav').hidden = !errOn() || isToc(); $('#dserrn').textContent = errs.length ? `Error ${S.errAt + 1} of ${errs.length}` : 'No errors'; $('#dserr').classList.toggle('bad', !!errs.length); $$('#dserrnav button').forEach(b => { b.disabled = !errs.length; });
+    errs.forEach((e, i) => { const r = e.page === S.pg && spots.get(e.spot); if (!r) return; const d = document.createElement('div'); d.className = 'dserr' + (i === S.errAt && S.errOpen ? ' at' : ''); d.dataset.err = i; d.title = ErrorCheck.RULES[e.rule].msg; place(d, r); o.append(d); });
+    const e = errs[S.errAt], r = e && S.errOpen && e.page === S.pg && spots.get(e.spot); if (!r) return;
+    const cx = (r.x + r.w / 2) / CD.W * 100, up = r.y + r.h > CD.H * 0.66, arrow = document.createElement('div'), pop = document.createElement('div'), y = up ? `bottom:calc(${100 - r.y / CD.H * 100}% + ` : `top:calc(${(r.y + r.h) / CD.H * 100}% + `;
+    arrow.className = 'dsarr'; arrow.style.cssText = `left:${cx}%;${y}2px)`; arrow.innerHTML = `<svg width="16" height="30" viewBox="0 0 16 30" ${up ? 'style="transform:rotate(180deg)"' : ''}><path d="M8 30V3M2 10L8 2L14 10" fill="none" stroke="#dc2626" stroke-width="2.5"/></svg>`;
+    pop.className = 'dspop'; pop.setAttribute('role', 'status'); pop.style.cssText = `left:clamp(2px, calc(${cx}% - 125px), calc(100% - 252px));${y}32px)`;
+    pop.innerHTML = `<button type="button" data-er="close" title="Close" aria-label="Close">✕</button><b>${ErrorCheck.RULES[e.rule].msg}</b><div>${e.item !== undefined ? `Item ${esc(e.item)} · ` : ''}${esc(e.number)}</div><p>${has('admin.parts.edit') ? `<button type="button" class="btn sm pri" data-er="fix">${e.rule === 'photo' ? '📷 Add photo…' : '✏ Write description…'}</button>` : ''}<button type="button" class="btn sm" data-er="ignore" title="No warning for this number any more. You can bring it back in Error check.">Ignore this one</button></p>`;
+    o.append(arrow, pop);
+  };
+  const errGo = i => { S.errAt = (i + errs.length) % errs.length; S.errOpen = true; const e = errs[S.errAt]; if (e.page === S.pg) return errPaint(); S.pg = e.page; drawTop = null; panel(); boxes(); paint(); };
+  const errReload = async () => { const id = S.mid; CATALOG = await api('/api/catalog'); const p = await catalogPlan(id); if (!$('#dsr') || S.mid !== id) return; plan = p; bar(); paint(); };
+  const errFix = e => {
+    if (e.rule === 'photo') return pickPicture(e.number, errReload);
+    modal(`<form><div class="mh">Description of ${esc(e.number)}</div><div class="mb"><label style="display:block">Description<input name="text" maxlength="120" required autocomplete="off" style="width:100%"></label><p class="muted small">It is saved for this number everywhere: in the parts lists and as the title of its drawing.</p></div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`,
+      async f => { await api('/api/admin/describe', { body: { number: e.number, text: f.text } }); toast('Description saved'); await errReload(); });
+    $('#modal input[name=text]').focus();
+  };
+  $('#dsover').addEventListener('click', async e => {
+    const f = e.target.closest('.dserr'), b = e.target.closest('[data-er]')?.dataset.er, x = errs[S.errAt]; if (f) return errGo(+f.dataset.err); if (!b || !x) return;
+    if (b === 'close') { S.errOpen = false; errPaint(); } else if (b === 'fix') errFix(x);
+    else try { SETTINGS.errorCheck = await api('/api/admin/error-check', { body: { add: `${x.rule}:${x.number}` } }); flags.clear(); if (!$('#dsr')) return; toast(`${x.number} is ignored — bring it back in Error check`); rowList(); errPaint(); } catch (er) { toast(er.message); }
+  });
+  $('#dserron').onchange = e => { S.errors = e.target.checked; S.errOpen = true; flags.clear(); paint(); };
 
   /* ---- changes ---- */
   let lastKey = '', lastAt = 0;
@@ -267,6 +297,7 @@ async function adminDesigner(head) {
   card.onclick = async e => {
     const c = e.target.closest('[data-ds]')?.dataset.ds; if (!c) return;
     if (c === 'undo') undo();
+    if ((c === 'errn' || c === 'errp') && errs.length) errGo(S.errOpen ? S.errAt + (c === 'errn' ? 1 : -1) : S.errAt);
     if (c === 'import') $('#dsf').click();
     if (c === 'std') { mark(); S.draft = CD.std(); changed(); toast('Standard design — press Save design to use it, or Undo'); }
     if (c === 'all' || c === 'one') mode(c === 'one');
@@ -312,7 +343,7 @@ async function adminDesigner(head) {
     $('#dsrn').textContent = `${w.length ? `${hits.length} of ${all.length}` : all.length} pages · ticked in Catalog PDF`; $('#dsrl .at')?.scrollIntoView({ block: 'nearest' });
   }
   const openList = on => { pop.hidden = !on; $('#dsr').setAttribute('aria-expanded', on); if (on) { find.value = ''; listRows(); find.focus(); } };
-  const choose = o => { openList(false); $('#dsr').focus(); if (!o || o.key === S.row) return; S.row = o.key; S.pg = 0; tool = false; ownFirst(); lastKey = ''; show(); };
+  const choose = o => { openList(false); $('#dsr').focus(); if (!o || o.key === S.row) return; S.row = o.key; S.pg = 0; S.errAt = 0; tool = false; ownFirst(); lastKey = ''; show(); };
   $('#dsr').onclick = () => openList(pop.hidden); find.oninput = () => listRows();
   find.onkeydown = e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, Math.min(hits.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1))); listRows(false); }
@@ -322,7 +353,7 @@ async function adminDesigner(head) {
   const away = e => { if (!pop.isConnected) return document.removeEventListener('pointerdown', away); if (!pop.hidden && !e.target.closest('.dspick')) openList(false); }; document.addEventListener('pointerdown', away);
   const mode = one => { if (one && !S.id) return; tool = false; S.one = one; if (one) own(S.id); lastKey = ''; show(); };
   const show = () => { if (!segs().includes(S.sel) && !(isSup(S.sel) && S.one && seg(S.sel)) && !(S.sel === 'bubbles' && !isToc())) S.sel = isToc() ? 'toc' : 'table'; drawTop = null; bar(); boxes(); panel(); paint(); };
-  $('#dsm').onchange = async e => { S.mid = e.target.value; plan = await catalogPlan(S.mid); style = PDF_STYLE; if (!$('#dsr')) return; S.row = ''; S.pg = 0; tool = false; pickRow(); ownFirst(); rowList(); show(); };
+  $('#dsm').onchange = async e => { S.mid = e.target.value; plan = await catalogPlan(S.mid); style = PDF_STYLE; if (!$('#dsr')) return; S.row = ''; S.pg = 0; S.errAt = 0; flags.clear(); tool = false; pickRow(); ownFirst(); rowList(); show(); };
   $('#dsph').onchange = e => { S.photos = e.target.checked; paint(); }; $('#dsrv').onchange = e => { S.revs = e.target.checked; paint(); };
   rowList(); show();
 }

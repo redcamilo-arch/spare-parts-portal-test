@@ -627,7 +627,7 @@ async function viewAdmin(tab) {
   const tabs = adminTabs();
   tab = adminTabsAll().some(t => t[0] === tab) ? tab : tabs[0][0];   // a hidden page still opens from a link
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, errors: adminErrorCheck, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -1423,7 +1423,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
 
       // structure tree (like the portal)
       const TT = H - T.y, EH = T.row, z = T.size / 8, tx = e => T.x + 8 * z + e.d * 11 * z, numOf = e => asm.get(e.id)?.number || e.id, goes = e => !e.cur && firstPage.has(e.id);   // goes: the line leads to another page → bold with its page number, like sub-assemblies in the parts list
-      const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size, T.bold && goes(e)))) + 12 * z; pg.tree = [];   // the descriptions stand under each other
+      const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size, T.bold && goes(e)))) + 12 * z; pg.tree = []; pg.spots = new Map();   // spots: where a warning of the error check can point at (for the designer)   // the descriptions stand under each other
       shown.forEach((e, k) => {
         const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, see = T.see && goes(e) ? `p. ${firstPage.get(e.id)}` : '', end = T.x + T.w - 4, right = end - (see ? pdfTextW(see, T.size) + 8 * z : 0), o = { size: T.size, color: C(T.color), bold: T.bold && goes(e) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
         if (e.d) pg.line(x - 11 * z, y, x - 11 * z, y + EH, LINE, 0.6);     // guide line of the parent level
@@ -1431,6 +1431,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         else pg.circle(x, cy, 2.1 * z, GREY);
         pg.text(x + 8 * z, cy - 0.35 * T.size, numOf(e), { ...o, maxW: Math.max(10, right - x - 8 * z) });
         if (right - dx > 15) pg.text(dx, cy - 0.35 * T.size, info.title || '', { ...o, maxW: right - dx });
+        pg.spots.set('tree:' + e.id, { x: Math.min(dx, right - 20) - 2, y: H - y - EH + 1, w: Math.max(20, Math.min(right - dx, pdfTextW(info.title || '', T.size, o.bold) || 60)) + 4, h: EH - 2 });
         if (see) pg.text(end, cy - 0.35 * T.size, see, { size: T.size, color: C(TB.see), align: 'right' });
         if (plan.interactive && goes(e)) pg.link(T.x, y, T.x + T.w, y + EH, firstPage.get(e.id) - 1);
       });
@@ -1455,6 +1456,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         pg.text(hx, hy, r.number, { size: HD.size, bold: true, color: C(HD.color), maxW: HD.w - 4 });
         const sub2 = [plan.revisions ? `Rev. ${r.rev}` : '', p ? '(continued)' : ''].filter(Boolean).join('   ');
         if (sub2) pg.text(hx + pdfTextW(r.number, HD.size, true) + 10, hy, sub2, { size: HD.size * 9 / 17, color: GREY });
+        pg.spots.set('title', { x: hx - 3, y: H - hy + 3.5, w: Math.min(HD.w - 2, pdfTextW(a?.title || r.title, HD.titleSize) || 80) + 6, h: HD.titleSize * 1.5 + 2 });
         pg.text(hx, hy - HD.titleSize * 1.2 - 4.8, a?.title || r.title, { size: HD.titleSize, color: C(HD.titleColor), maxW: HD.w - 4 });
       }
       const top = H - TB.y - HH, list = TB.on ? items.slice(p * LS_ROWS, (p + 1) * LS_ROWS) : [], cy = (y, sz) => y + rh / 2 - sz * 0.35, ink = C(TB.color);   // top: lower edge of the header
@@ -1463,7 +1465,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         const i = list[k], y = top - (k + 1) * rh, ty = cy(y, TB.size), sub = i.subAssembly;
         if (TB.zebraOn && k % 2) pg.rect(TB.x, y, TB.w, rh, C(TB.zebra));
         for (const c of cols) {
-          const o = { size: TB.size, align: c.align, color: ink, maxW: c.max };
+          const o = { size: TB.size, align: c.align, color: ink, maxW: c.max }; if (c.id === 'photo' || c.id === 'desc') pg.spots.set(`${c.id}:${p * LS_ROWS + k}`, { x: c.x, y: H - y - rh + 1.5, w: c.w, h: rh - 3 });
           if (c.id === 'photo') { if (i.part?.image) try { const kk = await loadThumb(i.part.image); pg.image(kk, images[kk], { x: c.x + 1, y: y + 2, w: c.w - 2, h: rh - 4 }); } catch {} }
           else if (c.id === 'see') { if (sub && firstPage.has(sub.id)) pg.text(c.tx, ty, `p. ${firstPage.get(sub.id)}`, { ...o, color: C(TB.see) }); }
           else pg.text(c.tx, ty, c.id === 'item' ? i.pos : c.id === 'qty' ? i.qty : c.id === 'pn' ? i.partNo : c.id === 'rev' ? i.rev || '—' : i.part?.description || '', { ...o, bold: !!sub && (c.id === 'pn' || c.id === 'desc') });
@@ -2861,7 +2863,7 @@ function adminTabsAll() {
     ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
     ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
-    ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['designer', '🎨 Catalog Designer', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
+    ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['designer', '🎨 Catalog Designer', has('admin.settings')], ['errors', '⚠ Error check', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
     ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI], ['atools', '🧰 Administrator tools', isAdminRole()]].filter(t => t[2]);
 }
