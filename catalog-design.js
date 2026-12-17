@@ -8,7 +8,7 @@
   const W = 841.89, H = 595.28;
   const STD = {
     name: 'Standard',
-    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', hide: [] },
+    tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', bold: true, see: true, hide: [] },
     drawing: { on: true, under: true, x: 24, y: 285, w: 423, h: 286.28 },
     watermark: { on: false, auto: true, gray: true, strength: 12, x: 24, y: 285, w: 423, h: 286.28 },   // picture behind the drawing (the picture itself: settings.watermark); auto = as big as the drawing, strength in %
     band: { on: true, x: 463, y: 16, w: 378.89, h: 48, bg: '#e3272b', color: '#ffffff', size: 16, label: 'SPARE PARTS LIST', labelColor: '#ffffff', labelSize: 10 },

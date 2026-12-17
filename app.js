@@ -1422,16 +1422,17 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       const pg = new PdfPage(PDF_H, PDF_W), H = pg.h, no = r.page + p;
 
       // structure tree (like the portal)
-      const TT = H - T.y, EH = T.row, z = T.size / 8, tx = e => T.x + 8 * z + e.d * 11 * z, numOf = e => asm.get(e.id)?.number || e.id;
-      const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size))) + 12 * z; pg.tree = [];   // the descriptions stand under each other
+      const TT = H - T.y, EH = T.row, z = T.size / 8, tx = e => T.x + 8 * z + e.d * 11 * z, numOf = e => asm.get(e.id)?.number || e.id, goes = e => !e.cur && firstPage.has(e.id);   // goes: the line leads to another page → bold with its page number, like sub-assemblies in the parts list
+      const dx = Math.max(0, ...shown.map(e => tx(e) + 8 * z + pdfTextW(numOf(e), T.size, T.bold && goes(e)))) + 12 * z; pg.tree = [];   // the descriptions stand under each other
       shown.forEach((e, k) => {
-        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, right = T.x + T.w - 4, o = { size: T.size, color: C(T.color) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
+        const y = TT - (k + 1) * EH, cy = y + EH / 2, x = tx(e), info = asm.get(e.id) || {}, see = T.see && goes(e) ? `p. ${firstPage.get(e.id)}` : '', end = T.x + T.w - 4, right = end - (see ? pdfTextW(see, T.size) + 8 * z : 0), o = { size: T.size, color: C(T.color), bold: T.bold && goes(e) }; pg.tree.push({ id: e.id, y: H - y - EH, h: EH });   // (for the designer)
         if (e.d) pg.line(x - 11 * z, y, x - 11 * z, y + EH, LINE, 0.6);     // guide line of the parent level
         if (!e.cur) pg.poly([[x - 3 * z, cy + 1.8 * z], [x + 3 * z, cy + 1.8 * z], [x, cy - 2.4 * z]], GREY);
         else pg.circle(x, cy, 2.1 * z, GREY);
         pg.text(x + 8 * z, cy - 0.35 * T.size, numOf(e), { ...o, maxW: Math.max(10, right - x - 8 * z) });
         if (right - dx > 15) pg.text(dx, cy - 0.35 * T.size, info.title || '', { ...o, maxW: right - dx });
-        if (plan.interactive && !e.cur && firstPage.has(e.id)) pg.link(T.x, y, T.x + T.w, y + EH, firstPage.get(e.id) - 1);
+        if (see) pg.text(end, cy - 0.35 * T.size, see, { size: T.size, color: C(TB.see), align: 'right' });
+        if (plan.interactive && goes(e)) pg.link(T.x, y, T.x + T.w, y + EH, firstPage.get(e.id) - 1);
       });
       let treeBottom = TT - shown.length * EH;
       if (T.on && entries.length > MAXE) { pg.text(T.x + 8, treeBottom - 10, `+ ${entries.length - MAXE} more`, { size: 7, color: GREY }); treeBottom -= 12; }
