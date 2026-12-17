@@ -466,3 +466,8 @@ dialog.wide{width:min(1100px,94vw);max-width:none}.ppgrid{display:grid;grid-temp
 /* administrator tools */
 .atbar{position:sticky;top:0;background:#fff;z-index:3;padding:8px 0}.atgrid{columns:3 300px;column-gap:18px}.atgrid section{break-inside:avoid;border:1px solid var(--line,#dde);border-radius:10px;padding:10px 14px;margin:0 0 16px}.atgrid h3{margin:0 0 6px;font-size:15px}
 .atgrid label{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-weight:normal;cursor:pointer}.atgrid input{margin-top:3px}.atgrid small{display:block;color:#64748b}
+
+/* products: add, delete */
+.padd .mb{display:flex;flex-direction:column;gap:12px}.padd label,.padd .plabel{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#475569}.padd input,.padd textarea,.padd select{font:inherit;font-size:14px}.padd label.chk{flex-direction:row;align-items:center;gap:8px}
+#paprev{max-width:220px;max-height:150px;border-radius:8px;object-fit:contain;align-self:flex-start}.pwarn{font-size:17px;color:#b91c1c}.pflash{outline:3px solid #2563eb;outline-offset:2px}
+.padd .apk,.padd .apk-btn{display:block;width:100%;max-width:none}.padd .apk-pop{position:static;width:auto;min-width:0;max-width:100%;box-shadow:none;margin-top:4px}.padd .apk-list{max-height:200px;overflow:auto}.padd .mb,.padd .plabel{min-width:0}

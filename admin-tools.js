@@ -17,6 +17,11 @@ const TOOLS = [
     ['mkpdf', '📄 Create catalog PDF (button in the structure)', 'The same button stays on the Catalog PDF page', '.tpdf'],
     ['scan', '📷 Find a part from a photo', 'The camera in the search field', '#scanbtn'],
   ]],
+  ['Products (Forside and Top level)', [
+    ['prodadd', '＋ Add product', '', '[data-padd1]'],
+    ['proddel', '🗑 Delete product', 'With two warnings; 30 days in Deleted', '[data-pdel1]'],
+    ['proddl', '⬇ Picture / ⬇ Text', 'Save the picture or the text of a product', '[data-phdl],[data-txdl]'],
+  ]],
   ['Drawings and balloons', [
     ['ocr', '🔎 OCR recognition', 'Reads the numbers on the drawing and places the balloons', '#ocrgo,#ocrbox'],
     ['crop', 'Crop', 'Frame around the object, for the Catalog PDF', '.cropbar'],

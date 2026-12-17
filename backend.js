@@ -391,12 +391,14 @@ window.STATIC_SITE = true;
       save(); return publicUser(x);
     }
     if (p === '/api/admin/import/bom' && M === 'POST') { need(u, 'admin.drawings'); const r = window.BomImport.importBom(db, b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; }
+    if (p === '/api/admin/machines' && M === 'POST') { need(u, 'admin.drawings'); const r = window.BomImport.addMachine(db, b); save(); return r; }
+    if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/delete$/)) && M === 'POST') { need(u, 'admin.drawings'); const r = window.Trash.removeProduct(db, m[1], u.name || u.email); save(); return r; }
     if ((m = p.match(/^\/api\/admin\/machines\/(\w+)$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.editMachine(db, m[1], b); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/machines\/(\w+)\/top$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.setTop(db, m[1], b.assemblyId, u.name || u.email); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/rev$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.changeRev(db, m[1], b.rev, { linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/assemblies\/(\w+)\/bom$/))) { need(u, 'admin.drawings'); try { const r = window.BomImport.saveBom(db, m[1], b, { fmtRev, asmId, linkAssemblies, user: u.name || u.email }); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     if (p === '/api/admin/revlog') { need(u, 'admin.revlog'); return (db.revLog || []).slice().reverse(); }
-    if (p === '/api/admin/trash') { need(u, 'admin.drawings'); if (window.Trash.purge(db)) save(); return window.Trash.list(db); }
+    if (p === '/api/admin/trash') { need(u, 'admin.drawings'); if (window.Trash.purge(db)) save(); return window.Trash.list(db).map(e => ({ ...e, preview: e.preview && img(e.preview) })); }
     if ((m = p.match(/^\/api\/admin\/trash\/(\w+)\/(restore|delete)$/))) { need(u, 'admin.drawings'); try { const r = m[2] === 'restore' ? window.Trash.restore(db, m[1], { linkAssemblies, by: u.name || u.email }) : window.Trash.remove(db, m[1]); save(); return r; } catch (e) { throw err(e.status || 400, e.message); } }
     /* the iLogic rule for part photos: administrators only, stored apart from the data (never published or exported) */
     if (p.startsWith('/api/admin/ilogic')) {

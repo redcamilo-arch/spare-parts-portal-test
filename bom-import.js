@@ -97,10 +97,12 @@
       const other = db.assemblies.find(x => x.number === number);
       const title = String(b.title || b.productName || other?.title || db.parts[number]?.description || number).trim().slice(0, 120);
       if (top && mode === 'newproduct') {
+        machine = b.productId ? db.machines.find(m => m.id === b.productId) : null;   // the file belongs to a product that is already there
+        if (machine) machine.overviewId = id; else {
         let mid = 'P' + number; while (db.machines.some(m => m.id === mid)) mid += 'x';
         const name = String(b.productName || title).trim().slice(0, 80);
         machine = { id: mid, model: name, name, source: 'BOM import', overviewId: id, assemblyIds: [], cover: null, back: null };
-        db.machines.push(machine);
+        db.machines.push(machine); }
       }
       const machineId = machine?.id || other?.machineId
         || db.assemblies.find(x => x.items.some(i => i.partNo === number))?.machineId || db.machines[0]?.id;
@@ -114,7 +116,7 @@
     const result = { id, number, rev, mode, top, lines: items.length, linked: a.items.filter(i => i.assemblyId).length, createdParts, descChanged, product: machine?.name || null };
     const how = b.source === 'editor' ? ['edited', 'parts list changed in the BOM editor']
       : mode === 'overwrite' ? ['overwritten', 'parts list replaced from ' + (b.file || 'a file')]
-      : mode === 'newproduct' ? ['created', 'new product “' + (machine?.name || '') + '” (top level) from ' + (b.file || 'a file')]
+      : mode === 'newproduct' ? ['created', (b.productId ? 'top level of “' : 'new product “') + (machine?.name || '') + (b.productId ? '” from ' : '” (top level) from ') + (b.file || 'a file')]
       : mode === 'newrev' ? ['created', 'new top revision of “' + (machine?.name || '') + '” from ' + (b.file || 'a file')]
       : ['created', 'from ' + (b.file || 'a file')];
     logRev(db, how[0], a, `${how[1]} · ${items.length} lines`, user);
@@ -208,6 +210,13 @@
     }
     return changed;
   }
+  function addMachine(db, b) {   // a new product: card on the front page, the top level can be chosen later
+    if (!String(b.name ?? '').trim()) throw err(400, 'Name is required');
+    const name = String(b.name).trim().slice(0, 80); if (db.machines.some(m => String(m.name).toLowerCase() === name.toLowerCase())) throw err(409, `There is already a product called “${name}”`);
+    let id = 'N' + Date.now().toString(36); while (db.machines.some(m => m.id === id)) id += 'x';
+    const ord = db.machines.map(m => m.order || 0), m = { id, model: name, name, source: 'Added in the portal', overviewId: null, assemblyIds: [], cover: null, back: null, order: !ord.length ? 10 : b.first ? Math.min(...ord) - 10 : Math.max(...ord) + 10 };
+    db.machines.push(m); try { return editMachine(db, id, { name, description: b.description ?? '', hidden: !!b.hidden, ...(b.photo ? { photo: b.photo } : {}) }); } catch (e) { db.machines.pop(); throw e; }
+  }
   function editMachine(db, id, b) {
     const m = db.machines.find(x => x.id === id); if (!m) throw err(404, 'Unknown product');
     if (b.name !== undefined) { const n = String(b.name).trim().slice(0, 80); if (!n) throw err(400, 'Name is required'); m.name = n; m.model = n; }
@@ -233,6 +242,6 @@
     return r;
   }
 
-  const api = { importBom, cleanLayout, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
+  const api = { importBom, cleanLayout, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, addMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -2158,10 +2158,10 @@ function showBomCompare(j) {
 /* ---------------- Recycle bin (Administration › Deleted) ---------------- */
 async function adminTrash(head) {
   const list = await api('/api/admin/trash');
-  const kind = { assembly: 'Drawing (whole revision)', sheet: 'Drawing page', picture: 'Part picture' };
+  const kind = { assembly: 'Drawing (whole revision)', sheet: 'Drawing page', picture: 'Part picture', product: 'Product (card)' };
   const when = d => new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">Deleted drawings, drawing pages and part pictures are kept here for 30 days. <b>Restore</b> puts them back exactly where they were; after 30 days they are removed for good.</p>
+    <p class="muted small">Deleted products, drawings, drawing pages and part pictures are kept here for 30 days. <b>Restore</b> puts them back exactly where they were; after 30 days they are removed for good.</p>
     ${list.length ? `<table class="trashtab"><thead><tr><th></th><th>What</th><th>Type</th><th>Deleted</th><th>By</th><th>Removed for good</th><th></th></tr></thead><tbody>${list.map(e => `<tr>
       <td>${e.preview ? `<img class="tthumb" src="${esc(e.preview)}" alt="">` : ''}</td>
       <td><b>${esc(e.label)}</b>${e.type === 'assembly' ? `<div class="small muted">${e.pages} page${e.pages === 1 ? '' : 's'} · ${e.lines} BOM lines</div>` : ''}</td>
@@ -2230,19 +2230,20 @@ function fileToJpeg(file, max = 1400) {
 async function adminForside(head) {
   const list = productsSorted(true);
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>
+    <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>${productBar()}
     <div class="fedit">${list.map(m => `<form class="fcard" data-m="${esc(m.id)}">
       <div class="fphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}
-        <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}${productPhoto(m) ? '<button type="button" class="btn sm" data-phdl title="Save this picture on your computer">⬇ Download</button>' : ''}</div>
+        <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}${productPhoto(m) ? '<button type="button" class="btn sm" data-phdl title="Save this picture on your computer">⬇ Picture</button>' : ''}<button type="button" class="btn sm" data-txdl title="Save name, top level and description as a text file">⬇ Text</button></div>
         ${!m.photo && m.overview?.image ? '<div class="small muted">Showing the top-level part picture until a photo is added</div>' : ''}</div>
       <div class="ffields">
         <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
         <label>Description (shown under the photo) <textarea name="description" rows="3" maxlength="600">${esc(m.description || '')}</textarea></label>
         <div class="row"><span class="nowrap"><button type="button" class="btn sm" data-fmv="-1" title="Move earlier on the front page" ${list.indexOf(m) ? '' : 'disabled'}>↑</button><button type="button" class="btn sm" data-fmv="1" title="Move later on the front page" ${list.indexOf(m) < list.length - 1 ? '' : 'disabled'}>↓</button></span> <span class="small muted">place ${list.indexOf(m) + 1} of ${list.length}</span><input name="order" type="hidden" value="${m.order || 0}">
           <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label></div>
-        <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : '—'}</b> · <a href="#/admin/top">change ›</a></div>
-        <div class="row"><button class="btn pri">Save</button></div></div></form>`).join('')}</div></div>`;
+        <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : 'not chosen yet'}</b> · <a href="#/admin/top" data-gotop>${m.overview ? 'change' : '★ choose'} ›</a></div>
+        <div class="row"><button class="btn pri">Save</button><span class="grow"></span><button type="button" class="btn bad" data-pdel1>🗑 Delete product…</button></div></div></form>`).join('')}</div></div>`;
   const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminForside(head); };
+  productButtons(() => adminForside(head));
   // ↑ ↓: swap with the neighbour, then number all products 10, 20, 30 … and store the ones that changed
   $$('[data-fmv]').forEach(btn => btn.onclick = async () => {
     const i = list.findIndex(m => m.id === btn.closest('.fcard').dataset.m), j = i + +btn.dataset.fmv; if (j < 0 || j >= list.length) return;
@@ -2255,11 +2256,6 @@ async function adminForside(head) {
       try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden') } }); reload('Saved'); } catch (er) { toast(er.message); } };
     $('[data-photo]', f).onchange = async e => { const file = e.target.files[0]; if (!file) return;
       try { await api('/api/admin/machines/' + id, { body: { photo: await fileToJpeg(file) } }); reload('Photo saved'); } catch (er) { toast(er.message); } };
-    const dl = $('[data-phdl]', f); if (dl) dl.onclick = async () => { const m = list.find(x => x.id === id), url = productPhoto(m);
-      try { let href = url; if (!/^(data|blob):/.test(url)) { const r = await fetch(url, { credentials: 'same-origin' }); if (!r.ok) throw new Error(); href = URL.createObjectURL(await r.blob()); }
-        const ext = (String(url).match(/^data:image\/(\w+)/)?.[1] || String(url).match(/\.(png|jpe?g|webp)(\?|$)/i)?.[1] || 'jpg').replace('jpeg', 'jpg');
-        const a = document.createElement('a'); a.href = href; a.download = (m.name || id).replace(/[^\w.-]+/g, '_') + '.' + ext; document.body.appendChild(a); a.click(); a.remove();
-        if (href !== url) setTimeout(() => URL.revokeObjectURL(href), 4000); toast('Downloaded: ' + a.download); } catch { toast('Could not read the picture'); } };
     const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await api('/api/admin/machines/' + id, { body: { photo: null } }); reload('Photo removed'); };
   });
 }
@@ -2269,11 +2265,11 @@ async function adminTopLevel(head) {
   const drawings = await api('/api/admin/drawings'), list = productsSorted(true);
   const revOf = n => drawings.filter(d => d.number === n).sort((x, y) => String(y.rev).localeCompare(String(x.rev), 'en', { numeric: true }));
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>
+    <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>${productBar()}
     ${list.map(m => { const top = drawings.find(d => d.id === m.overviewId), revs = top ? revOf(top.number) : [];
       return `<div class="topcard" data-m="${esc(m.id)}">
         <div class="tophead"><b>${esc(m.name)}</b><span class="muted small">${top ? `${esc(top.number)} · active rev <b>${esc(top.rev)}</b> · ${top.lines} lines · ${top.sheets.length} drawing page${top.sheets.length === 1 ? '' : 's'}` : 'no top level'}</span><span style="flex:1"></span>
-          <label class="btn sm pri">⬆ Upload top revision (Excel/CSV)<input type="file" accept=".xlsx,.csv" data-topfile hidden></label></div>
+          <label class="btn sm pri">⬆ Upload top revision (Excel/CSV)<input type="file" accept=".xlsx,.csv" data-topfile hidden></label><button type="button" class="btn sm bad" data-pdel1>🗑 Delete product…</button></div>
         <table class="toptab"><thead><tr><th></th><th>Rev.</th><th>Title</th><th class="num">Lines</th><th class="num">Pages</th><th></th></tr></thead><tbody>
           ${revs.map(d => `<tr class="${d.id === m.overviewId ? 'active' : ''}"><td>${d.id === m.overviewId ? '<span class="star" title="Active top level">★</span>' : ''}</td><td><b>${esc(d.rev)}</b></td><td><a href="#/catalog/${esc(d.id)}">${esc(d.title)}</a></td><td class="num">${d.lines}</td><td class="num">${d.sheets.length}</td>
             <td class="nowrap">${d.id === m.overviewId ? '<span class="muted small">active</span>' : `<button class="btn sm" data-maketop="${esc(d.id)}">★ Make top</button>`}
@@ -2282,6 +2278,7 @@ async function adminTopLevel(head) {
         <div class="row small"><span class="muted">Make another drawing the top level:</span> ${asmPicker(drawings, '', 'othertop-' + m.id)} <button class="btn sm" data-maketopsel="${esc(m.id)}">★ Make top</button></div>
       </div>`; }).join('')}</div>`;
   const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminTopLevel(head); };
+  productButtons(() => adminTopLevel(head)); const focus = sessionStorage.getItem('topFocus'); if (focus) { sessionStorage.removeItem('topFocus'); setTimeout(() => productShow(focus), 60); }
   const makeTop = async (mid, aid) => { if (!aid) return; const d = drawings.find(x => x.id === aid);
     if (!confirm(`Make ${d.number} rev ${d.rev} the top level of “${CATALOG.find(x => x.id === mid).name}”?`)) return;
     try { await api(`/api/admin/machines/${mid}/top`, { body: { assemblyId: aid } }); reload(`${d.number} rev ${d.rev} is now the top level`); } catch (er) { toast(er.message); } };
@@ -2300,11 +2297,11 @@ async function adminTopLevel(head) {
       const exists = drawings.find(d => d.number === meta.number && d.rev === meta.rev);
       if (exists && !confirm(`${meta.number} rev ${meta.rev} already exists (${exists.lines} lines). Overwrite its parts list?`)) return;
       const isTopNumber = top && meta.number === top.number;
-      const r = await api('/api/admin/import/bom', { body: { file: file.name, number: meta.number, rev: meta.rev, top: true, mode: exists ? 'overwrite' : isTopNumber ? 'newrev' : 'newproduct', lines, productName: m.name } }).catch(async er => {
+      const r = await api('/api/admin/import/bom', { body: { file: file.name, number: meta.number, rev: meta.rev, top: true, mode: exists ? 'overwrite' : isTopNumber ? 'newrev' : 'newproduct', lines, productName: m.name, productId: m.id } }).catch(async er => {
         if (isTopNumber || exists) throw er;   // another number: import as a normal drawing, then make it the top
         return api('/api/admin/import/bom', { body: { file: file.name, number: meta.number, rev: meta.rev, top: false, mode: 'create', lines } });
       });
-      if (!isTopNumber && !exists) await api(`/api/admin/machines/${m.id}/top`, { body: { assemblyId: r.id } });
+      if (!isTopNumber && !exists && !r.top) await api(`/api/admin/machines/${m.id}/top`, { body: { assemblyId: r.id } });
       if (exists && m.overviewId !== exists.id && confirm(`Make ${meta.number} rev ${meta.rev} the active top level?`)) await api(`/api/admin/machines/${m.id}/top`, { body: { assemblyId: exists.id } });
       reload(`Imported ${meta.number} rev ${meta.rev} — ${r.lines} lines`);
     } catch (er) { toast(er.message); } finally { e.target.value = ''; }

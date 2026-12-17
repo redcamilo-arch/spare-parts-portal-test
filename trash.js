@@ -24,6 +24,16 @@
     return e;
   }
 
+  /* a product (its card); drawings, parts lists and parts stay */
+  function removeProduct(db, id, by) {
+    const fail = (status, msg) => { const er = new Error(msg); er.status = status; throw er; };
+    const m = db.machines.find(x => x.id === id); if (!m) fail(404, 'Unknown product');
+    if (db.machines.length < 2) fail(409, 'The last product cannot be deleted');
+    db.baseMachines ??= db.machines.map(x => x.id);   // so that a new version of the portal does not bring it back
+    add(db, 'product', m.name, { machine: m }, by); db.machines = db.machines.filter(x => x !== m);
+    return { ok: true, deleted: m.name };
+  }
+
   // drop entries older than KEEP_DAYS; returns true when something was removed
   function purge(db, onDrop) {
     if (!db.trash?.length) return false;
@@ -36,7 +46,7 @@
     return (db.trash || []).slice().reverse().map(e => ({
       tid: e.tid, type: e.type, label: e.label, at: e.at, by: e.by,
       expires: new Date(Date.parse(e.at) + KEEP_DAYS * DAY).toISOString(),
-      preview: e.type === 'picture' ? e.data.image : e.type === 'sheet' ? e.data.sheet?.image : e.data.assembly?.sheets?.[0]?.image || null,
+      preview: e.type === 'product' ? e.data.machine.photo || null : e.type === 'picture' ? e.data.image : e.type === 'sheet' ? e.data.sheet?.image : e.data.assembly?.sheets?.[0]?.image || null,
       pages: e.type === 'assembly' ? (e.data.assembly?.sheets || []).length : undefined,
       lines: e.type === 'assembly' ? (e.data.assembly?.items || []).length : undefined
     }));
@@ -55,6 +65,10 @@
       db.assemblies.push(d.assembly);
       for (const id of d.machineIds || []) { const m = db.machines.find(m => m.id === id); if (m && !m.assemblyIds.includes(d.assembly.id)) m.assemblyIds.push(d.assembly.id); }
       linkAssemblies?.(db.assemblies);
+    } else if (e.type === 'product') {
+      const m = d.machine; if (db.machines.some(x => x.id === m.id)) fail('This product exists again');
+      if (m.overviewId && (!db.assemblies.some(a => a.id === m.overviewId) || db.machines.some(x => x.overviewId === m.overviewId))) m.overviewId = null;   // its top level is gone or belongs to another product now
+      db.machines.push(m);
     } else if (e.type === 'sheet') {
       const a = db.assemblies.find(a => a.id === d.assemblyId);
       if (!a) fail(`Drawing ${d.assemblyId.replace('_', ' rev ')} no longer exists — restore it first`);
@@ -78,7 +92,7 @@
   }
 
   // image paths an entry holds (the server deletes these files on purge)
-  const files = e => e.type === 'assembly' ? (e.data.assembly.sheets || []).map(s => s.image) : e.type === 'sheet' ? [e.data.sheet.image] : [e.data.image];
+  const files = e => e.type === 'product' ? [e.data.machine.photo, e.data.machine.cover, e.data.machine.back].filter(Boolean) : e.type === 'assembly' ? (e.data.assembly.sheets || []).map(s => s.image) : e.type === 'sheet' ? [e.data.sheet.image] : [e.data.image];
 
-  return { KEEP_DAYS, add, purge, list, restore, remove, files };
+  return { KEEP_DAYS, add, removeProduct, purge, list, restore, remove, files };
 });
