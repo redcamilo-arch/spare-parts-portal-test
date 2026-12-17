@@ -67,7 +67,7 @@ async function boot() {
 
 /* ---------------- Navigation ---------------- */
 function renderNav() {
-  if (!ME) return;
+  if (!ME) return; toolsApply();
   const n = Object.keys(getCart()).length;
   const items = [
     ['catalog', 'Catalogue', true],
@@ -108,7 +108,7 @@ function buildTree(m, asmId) {
     return (n.children || []).some(c => find(c, [...trail, id])); };
   find(o.id, []);
   const row = (n, depth, hasKids, key) => `<a href="#/catalog/${n.id}" class="tn ${n.id === asmId ? 'active' : ''} ${n.linked ? '' : 'unlinked'}" style="--d:${depth}" title="${esc(n.title)} — ${esc(n.number || '')} rev ${esc(n.rev)}${n.key ? ' · key ' + n.key : ''}">
-      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr${has('admin.drawings') ? ' revedit' : ''}" data-asm="${esc(n.id)}" data-rev="${esc(n.rev)}"${has('admin.drawings') ? ' title="Double-click to change the revision"' : ''}>${esc(n.rev)}</span></a>`;
+      ${hasKids ? `<span class="tw" data-tkey="${key}"></span>` : '<span class="tw none"></span>'}<span class="tt">${esc(n.title)}</span><span class="tp">${esc(n.number || '')}</span><span class="tr${has('admin.drawings') && toolOn('revedit') ? ' revedit' : ''}" data-asm="${esc(n.id)}" data-rev="${esc(n.rev)}"${has('admin.drawings') && toolOn('revedit') ? ' title="Double-click to change the revision"' : ''}>${esc(n.rev)}</span></a>`;
   const node = (id, depth, trail) => {
     const n = all.get(id); if (!n || trail.includes(id)) return '';
     const kids = (n.children || []).filter(c => all.has(c) && !trail.includes(c)), key = [...trail, id].join('/');
@@ -428,7 +428,7 @@ function drawSheet(host, sheet, { onPick, editMode, asmPos = new Set() } = {}) {
 /* ---------------- Part details (modal) ---------------- */
 /* ---------------- Part pictures ---------------- */
 function thumb(i) {
-  const p = i.part || {}, admin = has('admin.parts.edit');
+  const p = i.part || {}, admin = has('admin.parts.edit') && toolOn('picup');
   if (p.image) return `<img class="thumb" src="${p.image}" alt="" data-act="part" data-pn="${esc(i.partNo)}" title="Click for details">`;
   return `<span class="thumb ph${admin ? ' up' : ''}" ${admin ? `data-act="picup" data-pn="${esc(i.partNo)}" title="Double-click to upload a picture"` : 'title="No picture yet"'}>${i.subAssembly ? '📂' : '⚙'}${admin ? '<b>+</b>' : ''}</span>`;
 }
@@ -451,7 +451,7 @@ function pickPicture(pn, after) {
 }
 
 async function showPart(pn) {
-  const p = await api('/api/parts/' + pn), admin = has('admin.parts.edit');
+  const p = await api('/api/parts/' + pn), admin = has('admin.parts.edit') && toolOn('picup');
   modal(`<div class="mh">${esc(p.partNo)} — ${esc(p.description)}</div><div class="mb">
     <div class="partpic">${p.image ? `<img src="${p.image}" alt="">` : '<div class="ph">⚙<div class="muted small">No picture yet</div></div>'}
       ${admin ? `<div class="noprint"><button type="button" class="btn sm" data-act="picup" data-pn="${esc(p.partNo)}" data-reopen="1" title="Double-click to upload">📷 ${p.image ? 'Replace' : 'Upload'} picture</button>${p.image ? ` <button type="button" class="btn sm" data-act="picdel" data-pn="${esc(p.partNo)}">Remove</button>` : ''}</div>` : ''}</div>
@@ -625,9 +625,9 @@ async function viewAccounting() {
 /* ---------------- Administration ---------------- */
 async function viewAdmin(tab) {
   const tabs = adminTabs();
-  tab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
+  tab = adminTabsAll().some(t => t[0] === tab) ? tab : tabs[0][0];   // a hidden page still opens from a link
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -713,7 +713,7 @@ async function adminDrawings(head) {
     <p class="muted small"><b>OCR recognition</b> reads the numbers printed on the drawing and places the balloons; you correct the rest. Pick a line in the list and click on the drawing to add a balloon (a line can have several — hold Shift to add more without jumping to the next line). Click a balloon to select it, drag to move it, Delete key or 🗑 to remove it, ✖ in the list removes all balloons of that line. Nothing is stored until you press Save. For new assemblies, export the exploded view from Inventor/AutoCAD as an image and upload it here.</p></div>`;
   const paint = () => {
     if (sheet) drawSheet($('#draw'), { ...sheet, hotspots: hs }, { asmPos: new Set(a.items.filter(i => i.subAssembly).map(i => i.pos)), editMode: {
-      sels, area, zone, crop: crop?.on ? crop : null, setCrop: n => change(() => { Object.assign(crop, n); }), setZone: (x, y) => { zone = { x, y, w: 1 - x, h: 1 - y, own: true }; paint(); },
+      sels, area, zone, crop: crop?.on && toolOn('crop') ? crop : null, setCrop: n => change(() => { Object.assign(crop, n); }), setZone: (x, y) => { zone = { x, y, w: 1 - x, h: 1 - y, own: true }; paint(); },
       add: (x, y, stay) => { if (curPos == null) return; change(() => { hs.push({ pos: curPos, x, y }); only(hs.length - 1); if (!stay) { const i = a.items.findIndex(i => i.pos === curPos); curPos = a.items[i + 1]?.pos ?? curPos; } }); },
       select: (ids, more, isArea) => {
         if (!more) sels = new Set(ids); else for (const i of ids) sels.has(i) && !isArea ? sels.delete(i) : sels.add(i);
@@ -2835,14 +2835,15 @@ new MutationObserver(() => document.querySelectorAll('select.asmpick:not([data-e
    USERS AND ACCOUNT TYPES
    ========================================================= */
 /** Administration tabs this account may open (by its rights) */
-function adminTabs() {
+const adminTabs = () => adminTabsAll().filter(t => t[0] === 'atools' || toolOn('tab:' + t[0]));   // without the pages hidden in Administrator tools
+function adminTabsAll() {
   return [['forside', '🏠 Forside', has('admin.drawings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
     ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
     ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
     ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['designer', '🎨 Catalog Designer', has('admin.settings')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
-    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI]].filter(t => t[2]);
+    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI], ['atools', '🧰 Administrator tools', isAdminRole()]].filter(t => t[2]);
 }
 const STATUS = { pending: ['Waiting for approval', 'b-warn'], active: ['Active', 'b-ok'], blocked: ['Blocked', 'b-bad'] };
 const stBadge = s => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;
@@ -2852,7 +2853,7 @@ async function adminUsers(head) {
   const pend = us.filter(u => u.status === 'pending'), rest = us.filter(u => u.status !== 'pending');
   if (ME) { ME.pendingCount = pend.length; renderNav(); }
   const roleName = id => roles.find(r => r.id === id)?.name || '—';
-  $('#view').innerHTML = `<div class="card">${head}${adminTools()}
+  $('#view').innerHTML = `<div class="card">${head}
     <h3 style="margin:6px 0">New account requests ${pend.length ? `<span class="badge b-warn">${pend.length}</span>` : ''}</h3>
     ${pend.length ? `<table><thead><tr><th>Asked on</th><th>Name</th><th>Company</th><th>E-mail</th><th>Phone</th><th>Message</th><th></th></tr></thead><tbody>
       ${pend.map(u => `<tr><td class="nowrap">${fdt(u.createdAt)}</td><td><b>${esc(u.name)}</b></td><td>${esc(u.company)}</td><td>${esc(u.email)}</td><td>${esc(u.phone)}</td><td class="small">${esc(u.message)}</td>

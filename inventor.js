@@ -7,23 +7,13 @@
 const PH_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5h3.2L9 5h6l1.8 2.5H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.500a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.600"/></svg>';
 const GEAR_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.200"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg>';
 const isAdminRole = () => ME?.role === 'admin';
-const INV_KEY = 'sp-inventor-buttons', invOn = () => { try { return localStorage.getItem(INV_KEY) !== 'off'; } catch { return true; } };   // tick box in Administration › Users, remembered in this browser
-const PN_W = () => isAdminRole() && invOn() ? 166 : 138;   // room for the buttons in the part-number column
+const PN_W = () => 138 + (isAdminRole() ? 14 * (toolOn('invphoto') + toolOn('ilogic')) : 0);   // room for the buttons in the part-number column
 function photoBtns(pn) {
-  if (!isAdminRole() || !invOn()) return '';   // both tools are for administrators only (the backends refuse other accounts too)
+  if (!isAdminRole()) return '';   // both tools are for administrators only (the backends refuse other accounts too)
   return `<button type="button" class="invbtn" data-phpn="${esc(pn)}" title="Photo from Inventor: double-click copies ${esc(pn)} and waits for the photo that the rule FotoVare makes">${PH_SVG}</button>`
     + `<button type="button" class="invbtn" data-ilogic title="iLogic rule: the Inventor rule that takes the photos (one rule for all parts)">${GEAR_SVG}</button>`;
 }
 
-/* Administration › Users: administrator tools */
-function adminTools() {
-  if (!isAdminRole()) return '';
-  return `<div class="invtools"><b>Administrator tools</b><label><input type="checkbox" id="invshow" ${invOn() ? 'checked' : ''}> Show Inventor buttons next to part numbers</label><button type="button" class="btn sm" data-ilogicbtn>⚙ iLogic rule</button><span class="muted small">Remembered in this browser. Other accounts never see these buttons.</span></div>`;
-}
-document.addEventListener('change', e => {
-  if (e.target.id !== 'invshow') return; try { localStorage.setItem(INV_KEY, e.target.checked ? 'on' : 'off'); } catch { return toast('This browser could not remember the choice'); }
-  if (!e.target.checked) photoStop(); toast(e.target.checked ? 'Inventor buttons are shown next to part numbers' : 'Inventor buttons are hidden');
-});
 document.addEventListener('click', e => { if (e.target.closest('[data-ilogicbtn]')) ilogicEditor(); });
 
 /* ---- the photo folder: chosen once, remembered in this browser ---- */

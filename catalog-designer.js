@@ -26,7 +26,7 @@ async function adminDesigner(head) {
   for (const id in S.owns) if (!S.owns[id].dirty) delete S.owns[id];
   const designs = () => plan.cfg.designs ||= {}, common = () => CD.clean(plan.cfg.design), clean = d => CD.clean(d, { own: S.one });
   const own = id => S.owns[id] ||= { draft: CD.merge(common(), designs()[id]), dirty: false, undo: [] };   // the design of one drawing
-  const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
+  const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one && toolOn('suppress') ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
   let pagesN = 1, tool = false, treeLines = [];   // treeLines: the printed lines of the structure on the page shown
 
   const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
@@ -54,7 +54,7 @@ async function adminDesigner(head) {
   const pageNo = o => !o.from ? '' : o.to > o.from ? `${o.from}–${o.to}` : `${o.from}`, marks = o => `${o.id && designs()[o.id] ? ' ✎' : ''}${o.id && S.owns[o.id]?.dirty ? ' •' : ''}`;
   const pickRow = () => { const l = opts(); if (l.some(o => o.key === S.row)) return; const d = l.filter(o => o.id); S.row = (d.find(o => { const n = plan.asm.get(o.id)?.items.length; return n >= 8 && n <= 30; }) || d[0] || l[0]).key; };
   const isToc = () => S.row === 'toc', segs = () => isToc() ? onPage.toc : onPage.dwg;
-  pickRow(); const ownFirst = () => { S.one = !!S.id && !!(designs()[S.id] || S.owns[S.id]); if (S.one) own(S.id); }; ownFirst();
+  pickRow(); const ownFirst = () => { S.one = toolOn('owndesign') && !!S.id && !!(designs()[S.id] || S.owns[S.id]); if (S.one) own(S.id); }; ownFirst();
 
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><span class="dspick"><button type="button" id="dsr" aria-haspopup="listbox" aria-expanded="false" title="The pages that are ticked in Catalog PDF · ✎ = own design · • = not saved yet"></button><div id="dsrpop" hidden><input id="dsrq" type="search" placeholder="Search page, number or name…" autocomplete="off" spellcheck="false"><div id="dsrl" role="listbox"></div><div class="muted small" id="dsrn"></div></div></span>
