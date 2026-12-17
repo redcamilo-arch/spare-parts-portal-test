@@ -34,6 +34,7 @@ const TOOLS = [
     ['addpages', '＋ Add pages', 'Own pages, pictures and PDF files in the Catalog PDF', '[data-cp=add]'],
     ['owndesign', 'Only this drawing (own design)', 'Also hides Suppress area, which needs it', '.dsmode,[data-ds=saveone],[data-ds=resetone],#dssup'],
     ['suppress', '☒ Suppress area', 'Rectangle that hides a part of the page', '#dssup'],
+    ['watermark', 'Watermark', 'Picture behind the drawing; hiding the tool does not stop the printing', '#dswm'],
     ['treelines', 'Tick boxes on the structure lines', 'The boxes on the page; the list in the panel stays', '.dsline'],
     ['dsfile', '⬇ ⬆ Design file', 'Save and import a design as a file', '[data-ds=file],[data-ds=import]'],
   ]],

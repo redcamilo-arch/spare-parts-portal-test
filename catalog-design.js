@@ -10,6 +10,7 @@
     name: 'Standard',
     tree: { on: true, x: 24, y: 30, w: 300, h: 245, size: 8, row: 17.5, color: '#333338', hide: [] },
     drawing: { on: true, under: true, x: 24, y: 285, w: 423, h: 286.28 },
+    watermark: { on: false, auto: true, gray: true, strength: 12, x: 24, y: 285, w: 423, h: 286.28 },   // picture behind the drawing (the picture itself: settings.watermark); auto = as big as the drawing, strength in %
     band: { on: true, x: 463, y: 16, w: 378.89, h: 48, bg: '#e3272b', color: '#ffffff', size: 16, label: 'SPARE PARTS LIST', labelColor: '#ffffff', labelSize: 10 },
     heading: { on: true, x: 477, y: 82, w: 336.89, h: 38, size: 17, color: '#000000', titleSize: 8.5, titleColor: '#66666b' },
     table: { on: true, x: 477, y: 128, w: 336.89, h: 431, size: 8, row: 18, color: '#000000', headSize: 7.5, headBg: '#edf0f2', headColor: '#000000', line: '#dee0e6', zebraOn: false, zebra: '#f7f8fa', see: '#e3272b' },
@@ -21,7 +22,7 @@
       { id: 'pn', on: true, w: 60, title: 'PART NUMBER', align: 'left' }, { id: 'rev', on: true, w: 26, title: 'REV.', align: 'left' }, { id: 'desc', on: true, w: 130, title: 'DESCRIPTION', align: 'left' }, { id: 'see', on: true, w: 34, title: 'SEE PAGE', align: 'right' }],
   };
   // limits of the numbers that are not places
-  const LIM = { size: [4, 60], titleSize: [4, 40], labelSize: [4, 40], headSize: [4, 30], textSize: [4, 30], row: [8, 120] };
+  const LIM = { size: [4, 60], titleSize: [4, 40], labelSize: [4, 40], headSize: [4, 30], textSize: [4, 30], row: [8, 120], strength: [2, 60] };
   const copy = v => JSON.parse(JSON.stringify(v)), num = (v, lo, hi, d) => v !== null && v !== '' && Number.isFinite(+v) ? Math.round(Math.min(hi, Math.max(lo, +v)) * 100) / 100 : d;
   const str = (v, d) => typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, 80) : d, align = (v, d) => ['left', 'center', 'right'].includes(v) ? v : d;
 

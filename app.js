@@ -1181,7 +1181,7 @@ function pdfFit(s, size, bold, maxW) {
   return s + '…';
 }
 class PdfPage {
-  constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.d = []; this.rot = 0; this.imgs = new Set(); this.w = w; this.h = h; this.links = []; }   // d: the same drawing steps for the preview on screen
+  constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.d = []; this.rot = 0; this.imgs = new Set(); this.w = w; this.h = h; this.links = []; this.gs = {}; this.blend = false; }   // d: the same drawing steps for the preview on screen
   // clickable area → another page (fit) or a spot on a page (zoomed): { page: 0-based index, xyz: [left, top, zoom] }
   link(x1, y1, x2, y2, page, xyz = null) { if (page >= 0) this.links.push({ r: [x1, y1, x2, y2], page, xyz }); }
   text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
@@ -1207,16 +1207,24 @@ class PdfPage {
     this.links = this.links.filter(l => !inside((l.r[0] + l.r[2]) / 2, (l.r[1] + l.r[3]) / 2)); this.rect(x, y, w, h, '1 1 1');
   }
   line(x1, y1, x2, y2, color = '0.8 0.8 0.8', width = 0.5) { this.d.push(['l', x1, y1, x2, y2, color, width]); this.ops.push(`${color} RG ${width} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`); }
+  // watermark behind a drawing: the place in the drawing order is kept free first, because its size can depend on the drawing.
+  // The drawing is then laid over it like ink (Multiply): its white paper lets the watermark through
+  markSlot() { this.slot = [this.ops.push('') - 1, this.d.push(['n']) - 1]; this.blend = true; this.gs.GM = '/BM /Multiply'; }
+  mark(k, im, box, alpha) {
+    const s = Math.min(box.w / im.w, box.h / im.h), w = im.w * s, h = im.h * s, x = box.x + (box.w - w) / 2, y = box.y + (box.h - h) / 2;
+    this.imgs.add(k); this.gs.GW = `/ca ${alpha}`; this.d[this.slot[1]] = ['i', k, x, y, w, h, null, { alpha }];
+    this.ops[this.slot[0]] = `q /GW gs ${pdfNum(w)} 0 0 ${pdfNum(h)} ${pdfNum(x)} ${pdfNum(y)} cm /Im${k} Do Q`;
+  }
   // fit an image in a box, optionally turned 90°: rot = 'cw' (clockwise) or 'ccw'
   // text: words of the original PDF page, written invisibly over its picture → can be searched and copied
   image(k, im, box, rot = null, top = false, text = null) {
     const iw = rot && rot !== 'half' ? im.h : im.w, ih = rot && rot !== 'half' ? im.w : im.h;
     const s = Math.min(box.w / iw, box.h / ih), dw = iw * s, dh = ih * s, x = box.x + (box.w - dw) / 2, y = top ? box.y + box.h - dh : box.y + (box.h - dh) / 2;
-    this.imgs.add(k); this.d.push(['i', k, x, y, dw, dh, rot]);
+    this.imgs.add(k); this.d.push(['i', k, x, y, dw, dh, rot, this.blend ? { multiply: true } : null]);
     const m = rot === 'half' ? `${pdfNum(-dw)} 0 0 ${pdfNum(-dh)} ${pdfNum(x + dw)} ${pdfNum(y + dh)}` : rot === 'cw' ? `0 ${pdfNum(-dh)} ${pdfNum(dw)} 0 ${pdfNum(x)} ${pdfNum(y + dh)}`
       : rot === 'ccw' ? `0 ${pdfNum(dh)} ${pdfNum(-dw)} 0 ${pdfNum(x + dw)} ${pdfNum(y)}`
       : `${pdfNum(dw)} 0 0 ${pdfNum(dh)} ${pdfNum(x)} ${pdfNum(y)}`;
-    this.ops.push(`q ${m} cm /Im${k} Do Q`);
+    this.ops.push(`q ${this.blend ? '/GM gs ' : ''}${m} cm /Im${k} Do Q`);
     if (text?.length) {
       const H = 1000 * im.h / im.w, out = [`q ${m} cm 0.001 0 0 ${(1 / H).toFixed(9)} 0 0 cm 3 Tr`];
       for (const [s, tx, ty, size, len, ang] of text) {
@@ -1245,7 +1253,7 @@ function pdfBuild(pages, images, title) {
     const content = enc.encode(pg.ops.join('\n'));
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
     const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R /XYZ ${l.xyz ? `${pdfNum(l.xyz[0])} ${pdfNum(l.xyz[1])}` : `0 ${pdfNum(pages[l.page].h)}`} 0] >>`).join(' ');
-    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}]${pg.rot ? ` /Rotate ${pg.rot}` : ''} /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >> >>${xo ? ` /XObject << ${xo} >>` : ''} >>${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
+    write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}]${pg.rot ? ` /Rotate ${pg.rot}` : ''} /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >>${Object.entries(pg.gs || {}).map(([n, v]) => ` /${n} << ${v} >>`).join('')} >>${xo ? ` /XObject << ${xo} >>` : ''} >>${pg.gs?.GM ? ' /Group << /S /Transparency /CS /DeviceRGB >>' : ''}${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
     write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
   });
   const xref = len;
@@ -1253,7 +1261,7 @@ function pdfBuild(pages, images, title) {
   push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
-async function pdfLoadImage(url, max = 3000, cut = null) {   // any picture → JPEG bytes (white background), max 3000 px
+async function pdfLoadImage(url, max = 3000, cut = null, gray = false) {   // any picture → JPEG bytes (white background), max 3000 px
   // via <img> (allowed by the page security policy for self, data: and blob: images — fetch() of blob: is not)
   const bmp = new Image();
   await new Promise((ok, ko) => { bmp.onload = ok; bmp.onerror = () => ko(new Error('Picture could not be read: ' + String(url).slice(0, 80))); bmp.src = url; });   // (onload: decode() can hang in some browsers)
@@ -1268,6 +1276,7 @@ async function pdfLoadImage(url, max = 3000, cut = null) {   // any picture → 
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (gray) { const px = g.getImageData(0, 0, c.width, c.height), q = px.data; for (let i = 0; i < q.length; i += 4) q[i] = q[i + 1] = q[i + 2] = q[i] * 0.299 + q[i + 1] * 0.587 + q[i + 2] * 0.114; g.putImageData(px, 0, 0); }
   const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
   return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height };
 }
@@ -1382,6 +1391,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : onlyCrop(asm.get(x.id)?.sheets?.[x.sheet]);
   const onlyCrop = s => { const c = s?.crop; return c?.on ? { ...s, hotspots: (s.hotspots || []).filter(h => h.x >= c.x && h.x <= c.x + c.w && h.y >= c.y && h.y <= c.y + c.h && !(c.clean && c.hide.some(q => h.x > q.x && h.x < q.x + q.w && h.y > q.y && h.y < q.y + q.h))) } : s; };   // no links to balloons that were cut off
   const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
+  const loadMark = async gray => { const key = `mark:${gray}:${cfg.watermark}`; if (!imgIdx.has(key)) { const im = await pdfLoadImage(cfg.watermark, 1600, null, gray); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
   const bandR = (pg, D = PDF_DESIGN) => {   // coloured band with the product name
     const b = D.band, y = pg.h - b.y - b.h / 2 - b.size * 0.375, x = b.x + 16, R = b.x + b.w - 6; if (!b.on) return;
     pg.rect(b.x, pg.h - b.y - b.h, b.w, b.h, C(b.bg));
@@ -1421,7 +1431,11 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       // the drawing (directly under the structure, or in its own place)
       const DB = H - G.y - G.h, DT = Math.max(DB + 20, G.under && T.on ? treeBottom - 10 : H - G.y);
       const s = G.on && sheets.length ? sheetOf(sheets[Math.min(p, sheets.length - 1)]) : null;
-      const place = s ? await drawImg(pg, s, { x: G.x, y: DB, w: G.w, h: DT - DB }) : null;
+      const WM = D.watermark, mark = WM.on && cfg.watermark ? await loadMark(WM.gray).catch(() => -1) : -1; if (mark >= 0) pg.markSlot();
+      const place = s ? await drawImg(pg, s, { x: G.x, y: DB, w: G.w, h: DT - DB }) : null; pg.blend = false;
+      const im0 = s && pg.d.at(-1), around = im0 ? { x: im0[2], y: im0[3], w: im0[4], h: im0[5] } : { x: G.x, y: DB, w: G.w, h: DT - DB };   // what is printed of the drawing
+      if (mark >= 0) pg.mark(mark, images[mark], WM.auto ? around : { x: WM.x, y: H - WM.y - WM.h, w: WM.w, h: WM.h }, WM.strength / 100);
+      pg.around = { x: around.x, y: H - around.y - around.h, w: around.w, h: around.h };   // for the designer
       if (G.on && !s) pg.text(G.x + G.w / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
       pg.drawTop = H - DT;   // for the designer
 
@@ -1611,9 +1625,9 @@ async function pdfPreview(cv, pg, images, width) {
   cv.width = Math.round(pg.w * k); cv.height = Math.round(pg.h * k); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
   for (const c of pg.d) {
     if (c[0] === 'i') {
-      const [, i, x, y, w, h, rot] = c, im = images[i]; im.bmp ||= await createImageBitmap(new Blob([im.bytes], { type: 'image/jpeg' }));
+      const [, i, x, y, w, h, rot, look] = c, im = images[i]; im.bmp ||= await createImageBitmap(new Blob([im.bytes], { type: 'image/jpeg' }));
       const side = rot === 'cw' || rot === 'ccw', W = (side ? h : w) * k, H = (side ? w : h) * k;
-      g.save(); g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
+      g.save(); g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; if (look?.alpha) g.globalAlpha = look.alpha; if (look?.multiply) g.globalCompositeOperation = 'multiply'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
     } else if (c[0] === 't') { const [, x, y, t, size, bold, color, w] = c; if (!t) continue; g.fillStyle = col(color); g.font = `${bold ? 'bold ' : ''}${size * k}px Helvetica, Arial, sans-serif`; g.fillText(t, x * k, Y(y), w * k * 1.04 || undefined); }
     else if (c[0] === 'r') { g.fillStyle = col(c[5]); g.fillRect(c[1] * k, Y(c[2] + c[4]), c[3] * k, c[4] * k); }
     else if (c[0] === 'l') { g.strokeStyle = col(c[5]); g.lineWidth = Math.max(0.6, c[6] * k); g.beginPath(); g.moveTo(c[1] * k, Y(c[2])); g.lineTo(c[3] * k, Y(c[4])); g.stroke(); }

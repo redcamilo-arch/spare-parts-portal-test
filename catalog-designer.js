@@ -27,16 +27,17 @@ async function adminDesigner(head) {
   const designs = () => plan.cfg.designs ||= {}, common = () => CD.clean(plan.cfg.design), clean = d => CD.clean(d, { own: S.one });
   const own = id => S.owns[id] ||= { draft: CD.merge(common(), designs()[id]), dirty: false, undo: [] };   // the design of one drawing
   const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one && toolOn('suppress') ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
-  let pagesN = 1, tool = false, treeLines = [];   // treeLines: the printed lines of the structure on the page shown
+  let pagesN = 1, tool = false, around = null, treeLines = [];   // treeLines: the printed lines of the structure on the page shown
 
-  const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
-  const onPage = { dwg: ['tree', 'drawing', 'band', 'heading', 'table', 'footer'], toc: ['band', 'toc', 'footer'] };
+  const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', watermark: 'Watermark', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
+  const onPage = { dwg: ['tree', 'drawing', 'watermark', 'band', 'heading', 'table', 'footer'], toc: ['band', 'toc', 'footer'] };
   const F = {   // key, label, kind (b tick · n number · c colour · t text · a align)
     band: [['on', 'Show', 'b'], ['bg', 'Background colour', 'c'], ['size', 'Product name: size', 'n'], ['color', 'Product name: colour', 'c'], ['label', 'Text beside it', 't'], ['labelSize', 'Text beside it: size', 'n'], ['labelColor', 'Text beside it: colour', 'c']],
     heading: [['on', 'Show', 'b'], ['size', 'Number: size', 'n'], ['color', 'Number: colour', 'c'], ['titleSize', 'Name: size', 'n'], ['titleColor', 'Name: colour', 'c']],
     table: [['on', 'Show', 'b'], ['size', 'Text size', 'n'], ['color', 'Text colour', 'c'], ['row', 'Row height (and photo size)', 'n'], ['headSize', 'Header: text size', 'n'], ['headBg', 'Header: background', 'c'], ['headColor', 'Header: text colour', 'c'], ['line', 'Lines', 'c'], ['see', '“p. 12” colour', 'c'], ['zebraOn', 'Every second row coloured', 'b'], ['zebra', 'Colour of those rows', 'c']],
     tree: [['on', 'Show', 'b'], ['size', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c']],
     drawing: [['on', 'Show', 'b'], ['under', 'Start directly under the structure', 'b']],
+    watermark: [['on', 'Print the watermark', 'b'], ['strength', 'Visibility', 's'], ['gray', 'Grey instead of colours', 'b'], ['auto', 'As big as the drawing, centred', 'b']],
     footer: [['on', 'Show', 'b'], ['text', 'Text', 't'], ['size', 'Text size', 'n'], ['color', 'Text colour', 'c'], ['align', 'Alignment', 'a']],
     toc: [['title', 'Title', 't'], ['size', 'Title size', 'n'], ['textSize', 'Text size', 'n'], ['row', 'Row height', 'n'], ['color', 'Text colour', 'c']],
     bubbles: [['part', 'Part', 'c'], ['partRing', 'Part: ring', 'c'], ['sub', 'Sub-assembly', 'c'], ['subRing', 'Sub-assembly: ring', 'c'], ['size', 'Size in %', 'n']],
@@ -53,13 +54,14 @@ async function adminDesigner(head) {
   };
   const pageNo = o => !o.from ? '' : o.to > o.from ? `${o.from}–${o.to}` : `${o.from}`, marks = o => `${o.id && designs()[o.id] ? ' ✎' : ''}${o.id && S.owns[o.id]?.dirty ? ' •' : ''}`;
   const pickRow = () => { const l = opts(); if (l.some(o => o.key === S.row)) return; const d = l.filter(o => o.id); S.row = (d.find(o => { const n = plan.asm.get(o.id)?.items.length; return n >= 8 && n <= 30; }) || d[0] || l[0]).key; };
-  const isToc = () => S.row === 'toc', segs = () => isToc() ? onPage.toc : onPage.dwg;
+  const isToc = () => S.row === 'toc', segs = () => isToc() ? onPage.toc : onPage.dwg.filter(k => k !== 'watermark' || toolOn('watermark'));
   pickRow(); const ownFirst = () => { S.one = toolOn('owndesign') && !!S.id && !!(designs()[S.id] || S.owns[S.id]); if (S.one) own(S.id); }; ownFirst();
 
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><span class="dspick"><button type="button" id="dsr" aria-haspopup="listbox" aria-expanded="false" title="The pages that are ticked in Catalog PDF · ✎ = own design · • = not saved yet"></button><div id="dsrpop" hidden><input id="dsrq" type="search" placeholder="Search page, number or name…" autocomplete="off" spellcheck="false"><div id="dsrl" role="listbox"></div><div class="muted small" id="dsrn"></div></div></span>
       <span class="dsmode" id="dsmode"><button type="button" data-ds="all" title="Changes count for all drawings of all products">All drawings</button><button type="button" data-ds="one" title="Changes count for this drawing only">Only this drawing</button></span>
       <button type="button" class="btn" id="dssup" data-ds="sup" title="Draw a rectangle on the page: everything behind it is not printed (only on this drawing)"><svg width="20" height="12" viewBox="0 0 20 12"><path d="M1 1h18v10H1zL19 11M19 1L1 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Suppress area</button>
+      <label class="dswm" id="dswm" title="Picture behind the drawing, almost invisible. Upload, change and download it in the panel at the right."><input type="checkbox" id="dswmon"> Watermark</label>
       <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
       <button class="btn" data-ds="undo" title="Ctrl+Z">↶ Undo</button><button class="btn" data-ds="save">Save design</button><button class="btn" data-ds="saveone" title="Saves the changes for the drawing shown, not for the others">Save drawing design</button><button class="btn" data-ds="resetone" title="Removes the own design of this drawing, with its suppressed areas: it looks like all other drawings again">↺ Reset drawing design</button></div>
     <div class="toolbar"><label class="small">Design name <input id="dsname" maxlength="80" style="width:180px"></label>
@@ -85,7 +87,7 @@ async function adminDesigner(head) {
         const out = await renderCatalogPdf({ ...plan, asm, rows, interactive: true, colored: true, photos: S.photos, revisions: S.revs }, plan.cfg.edition || new Date().toISOString().slice(0, 7), () => {}, { only: first, cache });
         const cv = $('#dscv'); if (!cv || location.hash !== here) return;
         const tmp = document.createElement('canvas'); pagesN = out.pages.length; S.pg = Math.min(S.pg, pagesN - 1); const pg = out.pages[S.pg]; await pdfPreview(tmp, pg, out.images, 1700); cv.width = tmp.width; cv.height = tmp.height; cv.getContext('2d').drawImage(tmp, 0, 0);
-        drawTop = pg.drawTop ?? null; treeLines = pg.tree || []; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
+        drawTop = pg.drawTop ?? null; around = pg.around || null; treeLines = pg.tree || []; $('#dspg').hidden = pagesN < 2 || isToc(); $('#dspg span').textContent = `Page ${S.pg + 1} of ${pagesN} of this drawing`; boxes();
         const n = CD.rows(D), lines = a?.items.length || 0;
         $('#dsinfo').textContent = isToc() ? `${CD.tocRows(PDF_DESIGN)} lines fit on one contents page.` : S.draft.table.on ? `${n} parts fit on one page${lines ? ` · this drawing has ${lines} → ${first.pages} page${first.pages > 1 ? 's' : ''}` : ''}.${faked ? ' The grey photos are examples.' : ''}` : 'The parts list is hidden: it will not be printed.';
         const pn = !isToc() && S.draft.table.on && CD.columns(D, { photos: S.photos, revisions: S.revs }).find(c => c.id === 'pn'), cut = pn && (a?.items || []).some(i => pdfTextW(i.partNo, D.table.size, !!i.subAssembly) > pn.max);
@@ -95,14 +97,14 @@ async function adminDesigner(head) {
   };
 
   /* ---- segments on the page ---- */
-  const rect = k => { const s = seg(k), r = { x: s.x, y: s.y, w: s.w, h: s.h }; if (k === 'drawing' && s.under && S.draft.tree.on && drawTop !== null) { const b = s.y + s.h; r.y = Math.min(drawTop, b - 8); r.h = b - r.y; } return r; };
+  const rect = k => { const s = seg(k), r = { x: s.x, y: s.y, w: s.w, h: s.h }; if (k === 'drawing' && s.under && S.draft.tree.on && drawTop !== null) { const b = s.y + s.h; r.y = Math.min(drawTop, b - 8); r.h = b - r.y; } if (k === 'watermark' && s.auto && around) Object.assign(r, around); return r; };
   const place = (el, r) => { el.style.left = r.x / CD.W * 100 + '%'; el.style.top = r.y / CD.H * 100 + '%'; el.style.width = r.w / CD.W * 100 + '%'; el.style.height = r.h / CD.H * 100 + '%'; };
   const boxes = () => {
     const o = $('#dsover'); if (!o) return; const want = segs().filter(k => S.draft[k].on !== false);
     for (const el of $$('.dsbox:not(.dssup)', o)) if (!want.includes(el.dataset.k)) el.remove();
     for (const k of want) {
       let el = $(`.dsbox[data-k=${k}]`, o);
-      if (!el) { el = document.createElement('div'); el.className = 'dsbox'; el.dataset.k = k; el.innerHTML = `<b>${SEG[k]}</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; o.append(el); }
+      if (!el) { el = document.createElement('div'); el.className = 'dsbox'; el.dataset.k = k; el.innerHTML = `<b>${SEG[k]}</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; if (k === 'watermark') o.prepend(el); else o.append(el); }   // the watermark lies behind everything
       el.classList.toggle('sel', S.sel === k); place(el, rect(k));
     }
     const list = isToc() ? [] : sups(); for (const el of $$('.dssup', o)) if (!list.some(q => q[0] === el.dataset.k)) el.remove();
@@ -124,18 +126,45 @@ async function adminDesigner(head) {
     sv.textContent = S.all.dirty ? 'Save design •' : 'Save design'; sv.classList.toggle('pri', !S.one); sv.disabled = S.one; sv.title = S.one ? 'Choose “All drawings” to change the common design' : 'Saves the design for all drawings of all products';
     so.textContent = S.one && mine ? 'Save drawing design •' : 'Save drawing design'; so.classList.toggle('pri', S.one); so.disabled = !id; $('[data-ds=sup]').disabled = !id; $('[data-ds=one]').disabled = !id;
     $('[data-ds=all]').classList.toggle('on', !S.one); $('[data-ds=one]').classList.toggle('on', S.one); $('#dsname').disabled = S.one; $('[data-ds=std]').hidden = S.one; $('[data-ds=resetone]').disabled = !id || !(designs()[id] || mine);
+    $('#dswmon').checked = S.draft.watermark.on; $('#dswmon').disabled = isToc();
     rowList();
     $('#dsnote').hidden = style !== 'portrait'; if (document.activeElement !== $('#dsname')) $('#dsname').value = S.draft.name; };
   const changed = (withPanel = true) => { S.dirty = true; S.draft = clean(S.draft); bar(); boxes(); if (withPanel) panel(); paint(); };
-  const setRect = (k, r) => { const s = seg(k), was = rect(k); if (k === 'drawing' && s.under && Math.abs(r.y - was.y) > 0.3) s.under = false; Object.assign(s, r); };
+  const setRect = (k, r) => { const s = seg(k), was = rect(k); if (k === 'drawing' && s.under && Math.abs(r.y - was.y) > 0.3) s.under = false; if (k === 'watermark') s.auto = false; Object.assign(s, r); };
   const select = k => { S.sel = k; boxes(); panel(); };
 
   const mm = v => Math.round(v / MM * 10) / 10;
+  /* ---- watermark: one picture for all pages; on/off, place and visibility belong to the design ---- */
+  const markPanel = () => { const u = plan.cfg.watermark; return `<div class="dsmark ${u ? '' : 'none'}">${u ? `<img src="${esc(u)}" alt="Watermark">` : 'No picture yet'}</div>
+      <div class="dsmarkb"><button type="button" class="btn sm ${u ? '' : 'pri'}" data-wm="up">⬆ ${u ? 'Change picture' : 'Upload picture'}</button>${u ? '<button type="button" class="btn sm" data-wm="down">⬇ Download</button><button type="button" class="btn sm" data-wm="del">🗑 Remove</button>' : ''}</div>
+      <p class="muted small">The picture is the same for all drawings and is stored at once. The settings below are used for printing after “${S.one ? 'Save drawing design' : 'Save design'}”.</p>`; };
+  const markPicture = async f => {   // PNG, JPG, WebP or SVG → the file itself, or a smaller copy when it is very big
+    const read = b => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(new Error('Could not read the file')); r.readAsDataURL(b); });
+    const url = await read(f), im = new Image(); await new Promise((ok, ko) => { im.onload = ok; im.onerror = () => ko(new Error(`“${f.name}” is not a picture (use PNG, JPG, WebP or SVG)`)); im.src = url; });
+    const w = im.naturalWidth || 800, h = im.naturalHeight || 600, svg = f.type === 'image/svg+xml', ok = ['image/png', 'image/jpeg', 'image/webp'].includes(f.type); if (ok && f.size < 2e6 && Math.max(w, h) <= 2400) return url;
+    const s = svg ? 1600 / Math.max(w, h) : Math.min(1, 1600 / Math.max(w, h)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s)); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return f.type === 'image/jpeg' ? c.toDataURL('image/jpeg', 0.9) : c.toDataURL('image/png');
+  };
+  const markSave = async image => { const r = await api('/api/admin/watermark', { body: { image } }); plan.cfg.watermark = r.image; };
+  const markUpload = async f => {
+    if (!f) return; try {
+      await markSave(await markPicture(f)); if (!$('#dsr')) return;
+      if (!S.draft.watermark.on) { mark(); S.draft.watermark.on = true; S.sel = 'watermark'; changed(); toast(`Watermark uploaded — press ${S.one ? 'Save drawing design' : 'Save design'} to print it`); } else { panel(); paint(); toast('Watermark picture changed'); }
+    } catch (er) { toast(er.message); }
+  };
+  const markClick = async what => {
+    if (what === 'up') { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; i.onchange = () => markUpload(i.files[0]); i.click(); }
+    if (what === 'down') { const u = plan.cfg.watermark, a = document.createElement('a'); a.href = u; a.download = 'watermark.' + (u.match(/^data:image\/(png|webp)|\.(png|webp)$/)?.slice(1).find(Boolean) || 'jpg'); document.body.append(a); a.click(); a.remove(); toast('Downloaded: ' + a.download); }
+    if (what === 'del' && confirm('Remove the watermark picture? It is not printed on any drawing any more.')) try { await markSave(null); if (!$('#dsr')) return; panel(); paint(); toast('Watermark picture removed'); } catch (er) { toast(er.message); }
+  };
+  $('#dswmon').onchange = e => { mark(); S.draft.watermark.on = e.target.checked; S.sel = 'watermark'; changed(); if (e.target.checked && !plan.cfg.watermark) toast('Now upload the picture in the panel at the right'); };
+
   const panel = () => {
     if (isSup(S.sel) && (!S.one || !sups().some(q => q[0] === S.sel))) S.sel = isToc() ? 'toc' : 'table';
     const k = S.sel, s = seg(k), p = $('#dspanel'), list = [...segs(), ...(isToc() ? [] : ['bubbles'])], r = k === 'bubbles' ? null : rect(k);
     const field = ([key, label, kind]) => {
       const v = s[key], at = `data-f="${key}" data-kind="${kind}"`;
+      if (kind === 's') return `<label class="dsf"><span>${label}</span><span class="dsrange"><input type="range" min="2" max="60" step="1" ${at} value="${v}"><output>${v} %</output></span></label>`;
       return kind === 'b' ? `<label class="dsf"><span>${label}</span><input type="checkbox" ${at} ${v ? 'checked' : ''}></label>`
         : kind === 'c' ? `<label class="dsf"><span>${label}</span><input type="color" ${at} value="${v}"></label>`
         : kind === 'n' ? `<label class="dsf"><span>${label}</span><input type="number" step="${key === 'size' && k === 'bubbles' ? 10 : 0.5}" ${at} value="${v}"></label>`
@@ -145,6 +174,7 @@ async function adminDesigner(head) {
     p.innerHTML = `<div class="dschips">${list.map(x => `<button type="button" class="${x === k ? 'on' : ''} ${S.draft[x].on === false ? 'off' : ''}" data-seg="${x}">${SEG[x]}</button>`).join('')}${sups().map(([x], i) => `<button type="button" class="${x === k ? 'on' : ''}" data-seg="${x}">☒ ${i + 1}</button>`).join('')}</div><h3>${isSup(k) ? 'Suppress area' : SEG[k]}</h3>
       ${r ? `<div class="dsxy">${[['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']].map(([a, l]) => `<label>${l} <input type="number" step="0.5" data-xy="${a}" value="${mm(r[a])}"></label>`).join('')}<span class="muted small">mm</span></div>` : ''}
       ${k === 'tree' && !isToc() ? `<h4>Lines to print</h4>${catalogPath(plan, S.id).map(id => { const a = plan.asm.get(id) || {}; return `<label class="dsl"><span><b>${esc(a.number || id)}</b> ${esc(a.title || '')}</span><input type="checkbox" data-line="${esc(id)}" ${s.hide.includes(id) ? '' : 'checked'}></label>`; }).join('')}<p class="muted small">From the top level down to this drawing. Lines without a tick are not printed${S.one ? ' on this drawing' : ', on any drawing. Choose “Only this drawing” to leave them out only here'}.</p>` : ''}
+      ${k === 'watermark' ? markPanel() : ''}
       ${isSup(k) ? '<p class="muted small">Everything behind this rectangle is not printed, only on this drawing. Drag to move, drag the sides or corners to change the size.</p><button type="button" class="btn" data-supdel title="Delete key">🗑 Delete this area</button>' : F[k].map(field).join('')}
       ${k === 'footer' ? '<p class="muted small">{edition} {page} {product} {date} are filled in when the PDF is made.</p>' : ''}
       ${k === 'table' ? `<h4>Columns</h4><table class="dscols"><tr><th></th><th>Column</th><th>Title</th><th>Width</th><th>Align</th><th></th></tr>${S.draft.columns.map((c, i) => `<tr data-c="${i}"><td><input type="checkbox" data-cf="on" ${c.on ? 'checked' : ''} title="Show this column"></td><td>${COLN[c.id]}</td><td><input data-cf="title" maxlength="80" value="${esc(c.title)}"></td>
@@ -155,7 +185,8 @@ async function adminDesigner(head) {
     const t = e.target, k = S.sel, s = seg(k), val = t.type === 'checkbox' ? t.checked : t.value;
     if (t.type === 'number' && (t.value === '' || !Number.isFinite(+t.value))) { if (done) panel(); return; }
     if (t.dataset.line) return setLine(t.dataset.line, val);
-    if (t.dataset.f) { const v = t.type === 'number' ? +val : val; if (s[t.dataset.f] === v) { if (done && t.type === 'number') panel(); return; } mark(k + t.dataset.f); s[t.dataset.f] = v;
+    if (t.type === 'range') t.nextElementSibling.textContent = val + ' %';
+    if (t.dataset.f) { const v = t.type === 'number' || t.type === 'range' ? +val : val; if (s[t.dataset.f] === v) { if (done && t.type === 'number') panel(); return; } mark(k + t.dataset.f); s[t.dataset.f] = v;
       if (k === 'table' && t.dataset.f === 'size' && base) S.draft.columns.forEach((c, i) => { if (c.id !== 'photo' && base.cols[i]) c.w = base.cols[i] * Math.min(60, Math.max(4, v)) / base.size; }); }   // columns grow with the text
     else if (t.dataset.xy) { const a = t.dataset.xy, r = rect(k), v = +val * MM; if (Math.abs(r[a] - v) < 0.15) { if (done) panel(); return; } mark(k + a); r[a] = Math.max(a === 'w' ? minW(k) : a === 'h' ? minH(k) : 0, Math.min(v, a === 'w' ? CD.W - r.x : a === 'h' ? CD.H - r.y : a === 'x' ? CD.W - r.w : CD.H - r.h)); setRect(k, r); }
     else if (t.dataset.cf) { const i = +t.closest('tr').dataset.c, c = S.draft.columns[i], f = t.dataset.cf, v = f === 'w' ? +val * MM : val; if (f === 'w' ? Math.abs(c.w - v) < 0.15 : c[f] === v) return; mark('col' + i + f); c[f] = v; }
@@ -169,7 +200,7 @@ async function adminDesigner(head) {
   let base = null;
   const P = $('#dspanel'); P.addEventListener('focusin', e => { if (e.target.dataset.f === 'size') base = { size: S.draft.table.size, cols: S.draft.columns.map(c => c.w) }; }); P.oninput = e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e, false); }; P.onchange = e => onField(e, true);
   P.onclick = e => {
-    const chip = e.target.closest('[data-seg]'), mv = e.target.closest('[data-mv]'); if (e.target.closest('[data-supdel]')) return delSup(); if (chip) return select(chip.dataset.seg);
+    const chip = e.target.closest('[data-seg]'), mv = e.target.closest('[data-mv]'); if (e.target.closest('[data-supdel]')) return delSup(); if (e.target.closest('[data-wm]')) return markClick(e.target.closest('[data-wm]').dataset.wm); if (chip) return select(chip.dataset.seg);
     if (mv) { const i = +mv.closest('tr').dataset.c, j = i + +mv.dataset.mv, c = S.draft.columns; if (!c[j]) return; mark(); [c[i], c[j]] = [c[j], c[i]]; changed(); }
   };
 

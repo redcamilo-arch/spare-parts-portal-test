@@ -42,7 +42,7 @@ function filterDb(src, opts) {
     if (db.settings.catalogPdf) for (const id of skip) delete db.settings.catalogPdf[id];
   }
   if (!o.drawings) for (const a of db.assemblies) a.sheets = [];
-  if (!o.photos) { for (const m of db.machines) m.photo = m.cover = m.back = null; for (const p of Object.values(db.parts)) delete p.image;
+  if (!o.photos) { for (const m of db.machines) m.photo = m.cover = m.back = null; delete db.settings.watermark; for (const p of Object.values(db.parts)) delete p.image;
     for (const c of Object.values(db.settings.catalogPdf || {})) if (c.layout) c.layout = c.layout.filter(x => !x.key.startsWith('page:')).map(x => ({ key: x.key, on: x.on, ...(x.rot ? { rot: x.rot } : {}) })); }
   if (!o.customers) { db.customers = []; db.users = db.users.filter(u => !u.customerId); }
   if (!o.orders) { db.orders = []; db.stockMoves = []; }

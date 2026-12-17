@@ -413,10 +413,14 @@ window.STATIC_SITE = true;
       need(u, 'catalog.makepdf', 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
-      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, designs: structuredClone(db.settings.drawingDesigns || {}), savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
+      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, designs: structuredClone(db.settings.drawingDesigns || {}), watermark: db.settings.watermark ? img(db.settings.watermark) : null, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
     if (p === '/api/admin/catalog-design' && M === 'POST') {   // Catalog Designer: one design for all products (null = standard)
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
+    }
+    if (p === '/api/admin/watermark' && M === 'POST') {   // picture behind the drawings (null = none)
+      need(u, 'admin.settings'); if (b.image !== null && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/.test(String(b.image || ''))) throw err(400, 'The picture must be PNG, JPG or WebP');
+      if (b.image) db.settings.watermark = b.image; else delete db.settings.watermark; save(); return { image: b.image };
     }
     if (p === '/api/admin/drawing-design' && M === 'POST') {   // Catalog Designer: what is different for one drawing (null = like all others)
       need(u, 'admin.settings'); if (!db.assemblies.some(a => a.id === String(b.id))) throw err(404, 'Not found');
