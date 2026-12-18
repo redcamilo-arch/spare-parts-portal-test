@@ -1187,10 +1187,12 @@ class PdfPage {
   constructor(w = PDF_W, h = PDF_H) { this.ops = []; this.d = []; this.rot = 0; this.imgs = new Set(); this.w = w; this.h = h; this.links = []; this.gs = {}; this.blend = false; }   // d: the same drawing steps for the preview on screen
   // clickable area → another page (fit) or a spot on a page (zoomed): { page: 0-based index, xyz: [left, top, zoom] }
   link(x1, y1, x2, y2, page, xyz = null) { if (page >= 0) this.links.push({ r: [x1, y1, x2, y2], page, xyz }); }
-  text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW } = {}) {
+  text(x, y, s, { size = 10, bold = false, color = '0 0 0', align = 'left', maxW, rot = 0, pivot = null } = {}) {   // rot: degrees clockwise around pivot [x, y]
     s = maxW ? pdfFit(s, size, bold, maxW) : String(s ?? '');
     const w = pdfTextW(s, size, bold); if (align === 'right') x -= w; else if (align === 'center') x -= w / 2;
-    const t = ['t', x, y, s, size, bold, color, w]; t.op = this.ops.length; this.d.push(t); this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pdfNum(x)} ${pdfNum(y)} Td ${pdfStr(s)} Tj ET`);
+    let pos = `${pdfNum(x)} ${pdfNum(y)} Td`;
+    if (rot) { const a = -rot * Math.PI / 180, c = Math.cos(a), n = Math.sin(a), [px, py] = pivot || [x, y], dx = x - px, dy = y - py; x = px + dx * c - dy * n; y = py + dx * n + dy * c; pos = `${c.toFixed(5)} ${n.toFixed(5)} ${(-n).toFixed(5)} ${c.toFixed(5)} ${pdfNum(x)} ${pdfNum(y)} Tm`; }
+    const t = ['t', x, y, s, size, bold, color, w, rot]; t.op = this.ops.length; this.d.push(t); this.ops.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${color} rg ${pos} ${pdfStr(s)} Tj ET`);
   }
   poly(pts, fill) { this.d.push(['p', pts, fill]); this.ops.push(`${fill} rg ${pts.map((p, i) => `${pdfNum(p[0])} ${pdfNum(p[1])} ${i ? 'l' : 'm'}`).join(' ')} h f`); }
   bubble(cx, cy, r, fill, stroke) {   // like the portal: see-through fill (/GA = 40 %) + solid ring
@@ -1410,6 +1412,14 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     const f = D.footer, t = f.text.replace(/\{edition\}/gi, edition).replace(/\{page\}/gi, no).replace(/\{product\}/gi, productName).replace(/\{date\}/gi, today); if (!f.on) return;
     pg.text(f.align === 'left' ? f.x : f.align === 'center' ? f.x + f.w / 2 : f.x + f.w, pg.h - f.y - f.h / 2 - f.size * 0.36, t, { size: f.size, color: C(f.color), align: f.align, maxW: f.w });
   };
+  const allPages = rows.length ? rows.at(-1).page + rows.at(-1).pages - 1 : 0;
+  const ownTexts = (pg, D, data) => {   // text boxes of the Catalog Designer; {codes} are filled in
+    for (const t of D.texts || []) {
+      if (!t.on) continue; const s = t.text.replace(/\{(\w+)\}/g, (m, c) => Object.hasOwn(data, c.toLowerCase()) ? String(data[c.toLowerCase()] ?? '') : m), lh = t.size * 1.25, top = pg.h - t.y, pivot = [t.x + t.w / 2, top - t.h / 2];
+      const x = t.align === 'right' ? t.x + t.w - 2 : t.align === 'center' ? t.x + t.w / 2 : t.x + 2;
+      s.split('\n').forEach((l, i) => { if (l) pg.text(x, top - t.size * 0.9 - i * lh, l, { size: t.size, bold: t.bold, color: C(t.color), align: t.align, maxW: t.w - 4, rot: t.rot, pivot }); });
+    }
+  };
   const spread = async r => {
     const D = designOf(r.id), LS_ROWS = CatalogDesign.rows(D);   // this drawing can have its own design
     const a = asm.get(r.id), mine = rows.filter(x => x.id === r.id && (x.kind === 'dwg' || x.kind === 'bom'));
@@ -1497,7 +1507,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
         const pp = Math.floor(idx / LS_ROWS), ry = top - ((idx % LS_ROWS) + 1) * rh;
         pg.link(bx - rr, by - rr, bx + rr, by + rr, r.page + pp - 1, [TB.x - 8, ry + rh + 70, 2]);
       }
-      footR(pg, no, D); const gone = (D.suppress || []).filter(q => q.p === p).map(q => [q.x, H - q.y - q.h, q.w, q.h]); for (const q of gone) pg.suppress(...q); if (mark >= 0 && gone.length) pg.markOver(gone);
+      footR(pg, no, D); ownTexts(pg, D, { edition, page: no, pages: allPages, product: productName, number: r.number, title: a?.title || r.title, rev: r.rev, date: today }); const gone = (D.suppress || []).filter(q => q.p === p).map(q => [q.x, H - q.y - q.h, q.w, q.h]); for (const q of gone) pg.suppress(...q); if (mark >= 0 && gone.length) pg.markOver(gone);
       pages.push(pg);
     }
   };
@@ -1639,7 +1649,7 @@ async function pdfPreview(cv, pg, images, width) {
       const [, i, x, y, w, h, rot, look] = c, im = images[i]; im.bmp ||= await createImageBitmap(new Blob([im.bytes], { type: 'image/jpeg' }));
       const side = rot === 'cw' || rot === 'ccw', W = (side ? h : w) * k, H = (side ? w : h) * k;
       g.save(); if (look?.clip) { g.beginPath(); for (const [a, b, cw, ch] of look.clip) g.rect(a * k, Y(b + ch), cw * k, ch * k); g.clip(); } g.translate((x + w / 2) * k, Y(y + h / 2)); g.rotate(({ cw: 1, ccw: -1, half: 2 }[rot] || 0) * Math.PI / 2); g.imageSmoothingQuality = 'high'; if (look?.alpha) g.globalAlpha = look.alpha; if (look?.multiply) g.globalCompositeOperation = 'multiply'; g.drawImage(im.bmp, -W / 2, -H / 2, W, H); g.restore();
-    } else if (c[0] === 't') { const [, x, y, t, size, bold, color, w] = c; if (!t) continue; g.fillStyle = col(color); g.font = `${bold ? 'bold ' : ''}${size * k}px Helvetica, Arial, sans-serif`; g.fillText(t, x * k, Y(y), w * k * 1.04 || undefined); }
+    } else if (c[0] === 't') { const [, x, y, t, size, bold, color, w, rot] = c; if (!t) continue; g.fillStyle = col(color); g.font = `${bold ? 'bold ' : ''}${size * k}px Helvetica, Arial, sans-serif`; if (rot) { g.save(); g.translate(x * k, Y(y)); g.rotate(rot * Math.PI / 180); g.fillText(t, 0, 0, w * k * 1.04 || undefined); g.restore(); } else g.fillText(t, x * k, Y(y), w * k * 1.04 || undefined); }
     else if (c[0] === 'r') { g.fillStyle = col(c[5]); g.fillRect(c[1] * k, Y(c[2] + c[4]), c[3] * k, c[4] * k); }
     else if (c[0] === 'l') { g.strokeStyle = col(c[5]); g.lineWidth = Math.max(0.6, c[6] * k); g.beginPath(); g.moveTo(c[1] * k, Y(c[2])); g.lineTo(c[3] * k, Y(c[4])); g.stroke(); }
     else if (c[0] === 'p') { g.fillStyle = col(c[2]); g.beginPath(); c[1].forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, Y(p[1]))); g.fill(); }

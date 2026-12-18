@@ -35,6 +35,7 @@ const TOOLS = [
     ['addpages', '＋ Add pages', 'Own pages, pictures and PDF files in the Catalog PDF', '[data-cp=add]'],
     ['owndesign', 'Only this drawing (own design)', 'Also hides Suppress area, which needs it', '.dsmode,[data-ds=saveone],[data-ds=resetone],#dssup'],
     ['suppress', '☒ Suppress area', 'Rectangle that hides a part of the page', '#dssup'],
+    ['addtext', 'T Add text', 'Own text boxes with data codes like {page}', '#dstxt'],
     ['watermark', 'Watermark', 'Picture behind the drawing; hiding the tool does not stop the printing', '#dswm'],
     ['errcheck', '⚠ Show errors', 'Warnings with an arrow in Catalog Designer; the rules are on the page Error check', '#dserr'],
     ['treelines', 'Tick boxes on the structure lines', 'The boxes on the page; the list in the panel stays', '.dsline'],

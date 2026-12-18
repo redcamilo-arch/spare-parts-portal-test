@@ -28,7 +28,7 @@
 
   /* anything (a file, a request) → a complete design; unknown things are ignored, wrong values become the standard value */
   function clean(d, { own = false, raw = false } = {}) {   // own: the design of one drawing (with suppressed areas) · raw: single values, not yet a complete page
-    const o = copy(STD); if (own) o.suppress = areas(d?.suppress); if (!d || typeof d !== 'object') return o;
+    const o = copy(STD); o.texts = texts(d?.texts); if (own) o.suppress = areas(d?.suppress); if (!d || typeof d !== 'object') return o;
     o.name = str(d.name, '').trim() || 'My design';
     for (const [sec, std] of Object.entries(STD)) {
       const s = d[sec]; if (sec === 'name' || sec === 'columns' || !s || typeof s !== 'object') continue;
@@ -55,6 +55,12 @@
   function areas(l) {
     return (Array.isArray(l) ? l : []).slice(0, 60).filter(a => a && typeof a === 'object').map(a => { const w = num(a.w, 3, W, 60), h = num(a.h, 3, H, 40); return { x: num(Math.min(+a.x || 0, W - w), 0, W, 0), y: num(Math.min(+a.y || 0, H - h), 0, H, 0), w, h, p: Math.min(99, Math.max(0, Math.round(+a.p) || 0)) }; });
   }
+  /* own text boxes: free text and data codes like {page}; place = the box before it is turned, rot = degrees clockwise around its middle */
+  function texts(l) {
+    return (Array.isArray(l) ? l : []).slice(0, 40).filter(t => t && typeof t === 'object').map(t => { const w = num(t.w, 10, W, 160), h = num(t.h, 6, H, 20); return {
+      on: t.on !== false, text: typeof t.text === 'string' ? t.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').slice(0, 400) : 'Text',
+      x: num(Math.min(+t.x || 0, W - w), 0, W, 0), y: num(Math.min(+t.y || 0, H - h), 0, H, 0), w, h, size: num(t.size, 4, 60, 10), color: /^#[0-9a-f]{6}$/i.test(t.color) ? t.color.toLowerCase() : '#000000', bold: !!t.bold, align: align(t.align, 'left'), rot: num(t.rot, -360, 360, 0) }; });
+  }
   /* the design of one drawing is stored as its differences from the common design: what was not changed follows the common design */
   const same = (a, b) => typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 0.02 : JSON.stringify(a) === JSON.stringify(b);
   function diff(base, full) {
@@ -64,6 +70,7 @@
       for (const k of Object.keys(std)) if (!same(base[sec][k], full[sec][k])) (o[sec] ||= {})[k] = full[sec][k];
     }
     if (full.suppress?.length) o.suppress = copy(full.suppress);
+    if (!same(base.texts || [], full.texts || [])) o.texts = copy(full.texts || []);
     return Object.keys(o).length ? o : null;
   }
   function merge(base, d) {
@@ -76,7 +83,7 @@
       if (sec === 'name') continue; if (sec === 'columns') { if (Array.isArray(d.columns)) o.columns = c.columns; continue; }
       if (d[sec] && typeof d[sec] === 'object') for (const k of Object.keys(std)) if (k in d[sec]) (o[sec] ||= {})[k] = c[sec][k];
     }
-    if (c.suppress.length) o.suppress = c.suppress;
+    if (c.suppress.length) o.suppress = c.suppress; if (Array.isArray(d.texts)) o.texts = c.texts;
     return Object.keys(o).length ? o : null;
   }
   const headH = D => D.table.headSize + 9.5;
@@ -103,5 +110,5 @@
   }
   /* blue rectangle = the page: red + frame on all sides (can go past the paper, that is white) */
   function cropPage(c, w, h) { const L = Math.max(w, h) / 297 * c.mm, X = L / w, Y = L / h; return { x: c.x - X, y: c.y - Y, w: c.w + 2 * X, h: c.h + 2 * Y }; }
-  return { W, H, cropClean, cropPage, std: () => copy(STD), clean, diff, merge, cleanDiff, columns, rows, tocRows, headH, rgb };
+  return { W, H, cropClean, cropPage, std: () => clean(null), clean, CODES: ['edition', 'page', 'pages', 'product', 'number', 'title', 'rev', 'date'], diff, merge, cleanDiff, columns, rows, tocRows, headH, rgb };
 });

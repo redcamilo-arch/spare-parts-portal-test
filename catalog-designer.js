@@ -26,7 +26,8 @@ async function adminDesigner(head) {
   for (const id in S.owns) if (!S.owns[id].dirty) delete S.owns[id];
   const designs = () => plan.cfg.designs ||= {}, common = () => CD.clean(plan.cfg.design), clean = d => CD.clean(d, { own: S.one });
   const own = id => S.owns[id] ||= { draft: CD.merge(common(), designs()[id]), dirty: false, undo: [] };   // the design of one drawing
-  const isSup = k => k.startsWith('sup:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : S.draft[k], sups = () => S.one && toolOn('suppress') ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
+  const isSup = k => k.startsWith('sup:'), isTxt = k => k.startsWith('txt:'), seg = k => isSup(k) ? S.draft.suppress?.[+k.slice(4)] : isTxt(k) ? S.draft.texts?.[+k.slice(4)] : S.draft[k],
+    txts = () => isToc() ? [] : (S.draft.texts || []).map((t, i) => [`txt:${i}`, t]), sups = () => S.one && toolOn('suppress') ? (S.draft.suppress || []).map((q, i) => [`sup:${i}`, q]).filter(([, q]) => q.p === S.pg) : [];
   let pagesN = 1, tool = false, around = null, spots = new Map(), errs = [], flags = new Map(), treeLines = [];   // treeLines: the printed lines of the structure on the page shown
 
   const SEG = { band: 'Coloured band', heading: 'Number and name', table: 'Parts list', tree: 'Structure', drawing: 'Drawing', watermark: 'Watermark', footer: 'Footer', toc: 'Contents', bubbles: 'Bubbles on the drawing' };
@@ -62,6 +63,7 @@ async function adminDesigner(head) {
     <div class="toolbar"><select id="dsm">${machines.map(m => `<option value="${esc(m.id)}" ${m.id === S.mid ? 'selected' : ''}>${esc(m.model || m.name)}</option>`).join('')}</select><span class="dspick"><button type="button" id="dsr" aria-haspopup="listbox" aria-expanded="false" title="The pages that are ticked in Catalog PDF · ✎ = own design · • = not saved yet"></button><div id="dsrpop" hidden><input id="dsrq" type="search" placeholder="Search page, number or name…" autocomplete="off" spellcheck="false"><div id="dsrl" role="listbox"></div><div class="muted small" id="dsrn"></div></div></span>
       <span class="dsmode" id="dsmode"><button type="button" data-ds="all" title="Changes count for all drawings of all products">All drawings</button><button type="button" data-ds="one" title="Changes count for this drawing only">Only this drawing</button></span>
       <button type="button" class="btn" id="dssup" data-ds="sup" title="Draw a rectangle on the page: everything behind it is not printed (only on this drawing)"><svg width="20" height="12" viewBox="0 0 20 12"><path d="M1 1h18v10H1zL19 11M19 1L1 11" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Suppress area</button>
+      <button type="button" class="btn" id="dstxt" data-ds="addtxt" title="A new text box on the page. Codes like {page} are filled in when the PDF is made.">T Add text</button>
       <label class="dswm" id="dswm" title="Picture behind the drawing, almost invisible. Upload, change and download it in the panel at the right."><input type="checkbox" id="dswmon"> Watermark</label>
       <span class="dserrbar" id="dserr"><label title="Shows the mistakes found on this page. The rules are in Administration › Error check."><input type="checkbox" id="dserron" ${S.errors ? 'checked' : ''}> ⚠ Show errors</label><span id="dserrnav"><button type="button" data-ds="errp" title="Previous error">‹</button><b id="dserrn"></b><button type="button" data-ds="errn" title="Next error">›</button></span></span>
       <span class="dsprev" title="Only changes the example page below, so you can see the design with and without these columns. What is printed is chosen in Catalog PDF.">👁 <b>Example only</b> (not the PDF): <label><input type="checkbox" id="dsph" ${S.photos ? 'checked' : ''}> show photos</label><label><input type="checkbox" id="dsrv" ${S.revs ? 'checked' : ''}> show revisions</label></span><span style="flex:1"></span>
@@ -108,6 +110,12 @@ async function adminDesigner(head) {
       let el = $(`.dsbox[data-k=${k}]`, o);
       if (!el) { el = document.createElement('div'); el.className = 'dsbox'; el.dataset.k = k; el.innerHTML = `<b>${SEG[k]}</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; if (k === 'watermark') o.prepend(el); else o.append(el); }   // the watermark lies behind everything
       el.classList.toggle('sel', S.sel === k); place(el, rect(k));
+    }
+    const tl = txts(); for (const el of $$('.dstxt', o)) if (!tl.some(q => q[0] === el.dataset.k)) el.remove();
+    for (const [k, t] of tl) {
+      let el = $(`.dstxt[data-k="${k}"]`, o);
+      if (!el) { el = document.createElement('div'); el.className = 'dsbox dstxt'; el.dataset.k = k; el.innerHTML = `<b>Text</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; o.append(el); }
+      el.classList.toggle('sel', S.sel === k); el.classList.toggle('off', !t.on); place(el, rect(k)); el.style.transform = t.rot ? `rotate(${t.rot}deg)` : '';
     }
     const list = isToc() ? [] : sups(); for (const el of $$('.dssup', o)) if (!list.some(q => q[0] === el.dataset.k)) el.remove();
     for (const [k] of list) {
@@ -190,7 +198,7 @@ async function adminDesigner(head) {
   $('#dswmon').onchange = e => { mark(); S.draft.watermark.on = e.target.checked; S.sel = 'watermark'; changed(); if (e.target.checked && !plan.cfg.watermark) toast('Now upload the picture in the panel at the right'); };
 
   const panel = () => {
-    if (isSup(S.sel) && (!S.one || !sups().some(q => q[0] === S.sel))) S.sel = isToc() ? 'toc' : 'table';
+    if (isSup(S.sel) && (!S.one || !sups().some(q => q[0] === S.sel)) || isTxt(S.sel) && !seg(S.sel)) S.sel = isToc() ? 'toc' : 'table';
     const k = S.sel, s = seg(k), p = $('#dspanel'), list = [...segs(), ...(isToc() ? [] : ['bubbles'])], r = k === 'bubbles' ? null : rect(k);
     const field = ([key, label, kind, tick]) => {   // tick: the part of the page that this colour belongs to can be left out
       const v = s[key], at = `data-f="${key}" data-kind="${kind}"`;
@@ -202,12 +210,13 @@ async function adminDesigner(head) {
         : kind === 'a' ? `<label class="dsf"><span>${label}</span><select ${at}>${['left', 'center', 'right'].map(a => `<option ${a === v ? 'selected' : ''}>${a}</option>`).join('')}</select></label>`
         : `<label class="dsf wide"><span>${label}</span><input ${at} maxlength="80" value="${esc(v)}"></label>`;
     };
-    p.innerHTML = `<div class="dschips">${list.map(x => `<button type="button" class="${x === k ? 'on' : ''} ${S.draft[x].on === false ? 'off' : ''}" data-seg="${x}">${SEG[x]}</button>`).join('')}${sups().map(([x], i) => `<button type="button" class="${x === k ? 'on' : ''}" data-seg="${x}">☒ ${i + 1}</button>`).join('')}</div><h3>${isSup(k) ? 'Suppress area' : SEG[k]}</h3>
+    p.innerHTML = `<div class="dschips">${list.map(x => `<button type="button" class="${x === k ? 'on' : ''} ${S.draft[x].on === false ? 'off' : ''}" data-seg="${x}">${SEG[x]}</button>`).join('')}${txts().map(([x, t], i) => `<button type="button" class="${x === k ? 'on' : ''} ${t.on ? '' : 'off'}" data-seg="${x}">T ${i + 1}</button>`).join('')}${sups().map(([x], i) => `<button type="button" class="${x === k ? 'on' : ''}" data-seg="${x}">☒ ${i + 1}</button>`).join('')}</div><h3>${isSup(k) ? 'Suppress area' : isTxt(k) ? 'Text ' + (+k.slice(4) + 1) : SEG[k]}</h3>
       ${r ? `<div class="dsxy">${[['x', 'Left'], ['y', 'Top'], ['w', 'Width'], ['h', 'Height']].map(([a, l]) => `<label>${l} <input type="number" step="0.5" data-xy="${a}" value="${mm(r[a])}"></label>`).join('')}<span class="muted small">mm</span></div>` : ''}
       ${k === 'tree' && !isToc() ? `<h4>Lines to print</h4>${catalogPath(plan, S.id).map(id => { const a = plan.asm.get(id) || {}; return `<label class="dsl"><span><b>${esc(a.number || id)}</b> ${esc(a.title || '')}</span><input type="checkbox" data-line="${esc(id)}" ${s.hide.includes(id) ? '' : 'checked'}></label>`; }).join('')}<p class="muted small">From the top level down to this drawing. Lines without a tick are not printed${S.one ? ' on this drawing' : ', on any drawing. Choose “Only this drawing” to leave them out only here'}.</p>` : ''}
       ${k === 'watermark' ? markPanel() : ''}
-      ${isSup(k) ? '<p class="muted small">Everything behind this rectangle is not printed, only on this drawing. Drag to move, drag the sides or corners to change the size.</p><button type="button" class="btn" data-supdel title="Delete key">🗑 Delete this area</button>' : F[k].map(field).join('')}
-      ${k === 'footer' ? '<p class="muted small">{edition} {page} {product} {date} are filled in when the PDF is made.</p>' : ''}
+      ${isTxt(k) ? txtPanel(s) : ''}
+      ${isTxt(k) ? '' : isSup(k) ? '<p class="muted small">Everything behind this rectangle is not printed, only on this drawing. Drag to move, drag the sides or corners to change the size.</p><button type="button" class="btn" data-supdel title="Delete key">🗑 Delete this area</button>' : F[k].map(field).join('')}
+      ${k === 'footer' ? '<p class="muted small">{edition} {page} {product} {date} are filled in when the PDF is made.</p><button type="button" class="btn sm" data-split title="Every part of the footer becomes its own text box: move, resize, turn and change each one">✂ Make text boxes of the footer</button>' : ''}
       ${k === 'table' ? `<h4>Columns</h4><table class="dscols"><tr><th></th><th>Column</th><th>Title</th><th>Width</th><th>Align</th><th></th></tr>${S.draft.columns.map((c, i) => `<tr data-c="${i}"><td><input type="checkbox" data-cf="on" ${c.on ? 'checked' : ''} title="Show this column"></td><td>${COLN[c.id]}</td><td><input data-cf="title" maxlength="80" value="${esc(c.title)}"></td>
         <td>${c.id === 'desc' ? '<span class="muted small" title="Takes the room that is left">rest</span>' : `<input type="number" step="0.5" data-cf="w" value="${mm(c.w)}">`}</td><td><select data-cf="align">${['left', 'center', 'right'].map(a => `<option ${a === c.align ? 'selected' : ''}>${a}</option>`).join('')}</select></td><td class="nowrap"><button type="button" class="btn sm" data-mv="-1" ${i ? '' : 'disabled'} title="More to the left">▲</button><button type="button" class="btn sm" data-mv="1" ${i < S.draft.columns.length - 1 ? '' : 'disabled'} title="More to the right">▼</button></td></tr>`).join('')}</table>
         <p class="muted small">Width in mm. “Photo” and “Revision” are printed only when they are also ticked in Catalog PDF.</p>` : ''}`;
@@ -217,12 +226,30 @@ async function adminDesigner(head) {
     if (t.type === 'number' && (t.value === '' || !Number.isFinite(+t.value))) { if (done) panel(); return; }
     if (t.dataset.line) return setLine(t.dataset.line, val);
     if (t.type === 'range') t.nextElementSibling.textContent = val + ' %';
-    if (t.dataset.f) { const v = t.type === 'number' || t.type === 'range' ? +val : val; if (s[t.dataset.f] === v) { if (done && t.type === 'number') panel(); return; } mark(k + t.dataset.f); s[t.dataset.f] = v;
+    if (t.dataset.f) { const v = t.type === 'number' || t.type === 'range' ? +val : val; if (s[t.dataset.f] === v) { if (done && t.type === 'number') panel(); return; } mark(k + t.dataset.f); s[t.dataset.f] = v; if (isTxt(k) && (t.dataset.f === 'text' || t.dataset.f === 'size')) s.h = Math.max(s.h, Math.min(CD.H - s.y, s.text.split('\n').length * s.size * 1.25 + 4));   // the box grows with its lines
       if (k === 'table' && t.dataset.f === 'size' && base) S.draft.columns.forEach((c, i) => { if (c.id !== 'photo' && base.cols[i]) c.w = base.cols[i] * Math.min(60, Math.max(4, v)) / base.size; }); }   // columns grow with the text
     else if (t.dataset.xy) { const a = t.dataset.xy, r = rect(k), v = +val * MM; if (Math.abs(r[a] - v) < 0.15) { if (done) panel(); return; } mark(k + a); r[a] = Math.max(a === 'w' ? minW(k) : a === 'h' ? minH(k) : 0, Math.min(v, a === 'w' ? CD.W - r.x : a === 'h' ? CD.H - r.y : a === 'x' ? CD.W - r.w : CD.H - r.h)); setRect(k, r); }
     else if (t.dataset.cf) { const i = +t.closest('tr').dataset.c, c = S.draft.columns[i], f = t.dataset.cf, v = f === 'w' ? +val * MM : val; if (f === 'w' ? Math.abs(c.w - v) < 0.15 : c[f] === v) return; mark('col' + i + f); c[f] = v; }
     else return;
     changed(done || t.type === 'checkbox');
+  };
+  const txtPanel = t => `<label class="dsf wide dsta"><span>Text</span><textarea data-f="text" data-kind="t" rows="3" maxlength="400">${esc(t.text)}</textarea></label>
+      <div class="dscodes"><span class="muted small">Insert data:</span>${CD.CODES.map(c => `<button type="button" class="btn sm" data-code="${c}" title="{${c}} is filled in when the PDF is made">${c}</button>`).join('')}</div>
+      <label class="dsf"><span>Print</span><input type="checkbox" data-f="on" data-kind="b" ${t.on ? 'checked' : ''}></label>
+      <label class="dsf"><span>Text size</span><input type="number" step="0.5" data-f="size" data-kind="n" value="${t.size}"></label>
+      <label class="dsf"><span>Colour</span><input type="color" data-f="color" data-kind="c" value="${t.color}"></label>
+      <label class="dsf"><span>Bold</span><input type="checkbox" data-f="bold" data-kind="b" ${t.bold ? 'checked' : ''}></label>
+      <label class="dsf"><span>Alignment</span><select data-f="align" data-kind="a">${['left', 'center', 'right'].map(a => `<option ${a === t.align ? 'selected' : ''}>${a}</option>`).join('')}</select></label>
+      <label class="dsf"><span>Turn (degrees)</span><span class="nowrap"><input type="number" step="15" data-f="rot" data-kind="n" value="${t.rot}"> <button type="button" class="btn sm" data-rot="-90" title="Turn 90° to the left">⟲</button><button type="button" class="btn sm" data-rot="90" title="Turn 90° to the right">⟳</button></span></label>
+      <p class="muted small">Several lines: press Enter. Codes in { } are filled in for every page: ${CD.CODES.map(c => `{${c}}`).join(' ')}.</p>
+      <button type="button" class="btn sm" data-txtcopy>⧉ Copy</button> <button type="button" class="btn sm" data-txtdel title="Delete key">🗑 Delete this text</button>`;
+  const addText = (t = {}) => { mark(); const l = S.draft.texts ||= []; l.push({ on: true, text: 'New text', x: CD.W / 2 - 100, y: CD.H / 2 - 12, w: 200, h: 24, size: 12, color: '#000000', bold: false, align: 'left', rot: 0, ...t }); S.sel = 'txt:' + (l.length - 1); changed(); };
+  const delTxt = () => { if (!isTxt(S.sel) || !seg(S.sel)) return; mark(); S.draft.texts.splice(+S.sel.slice(4), 1); S.sel = 'footer'; changed(); };
+  const splitFooter = () => {
+    const f = S.draft.footer, parts = f.text.split(/\s*·\s*|\s{3,}/).map(x => x.trim()).filter(Boolean); if (!parts.length) return;
+    mark(); const w = f.w / parts.length, l = S.draft.texts ||= [];
+    parts.forEach((p, i) => l.push({ on: true, text: p, x: f.x + i * w, y: f.y, w, h: Math.max(f.h, f.size * 1.6), size: f.size, color: f.color, bold: false, align: parts.length === 1 ? f.align : i === parts.length - 1 ? 'right' : i ? 'center' : 'left', rot: 0 }));
+    f.on = false; S.sel = 'txt:' + (l.length - parts.length); changed(); toast(`${parts.length} text boxes made — the old footer is switched off`);
   };
   const minW = k => isSup(k) ? 3 : 20, minH = k => isSup(k) ? 3 : 8;
   const setLine = (id, on) => { const h = S.draft.tree.hide; if (on !== h.includes(id)) return; mark(); S.draft.tree.hide = on ? h.filter(x => x !== id) : [...h, id]; S.sel = 'tree'; changed(); };
@@ -231,7 +258,10 @@ async function adminDesigner(head) {
   let base = null;
   const P = $('#dspanel'); P.addEventListener('focusin', e => { if (e.target.dataset.f === 'size') base = { size: S.draft.table.size, cols: S.draft.columns.map(c => c.w) }; }); P.oninput = e => { if (e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onField(e, false); }; P.onchange = e => onField(e, true);
   P.onclick = e => {
-    const chip = e.target.closest('[data-seg]'), mv = e.target.closest('[data-mv]'); if (e.target.closest('[data-supdel]')) return delSup(); if (e.target.closest('[data-wm]')) return markClick(e.target.closest('[data-wm]').dataset.wm); if (chip) return select(chip.dataset.seg);
+    const chip = e.target.closest('[data-seg]'), mv = e.target.closest('[data-mv]'); if (e.target.closest('[data-supdel]')) return delSup(); if (e.target.closest('[data-txtdel]')) return delTxt(); if (e.target.closest('[data-split]')) return splitFooter();
+    if (e.target.closest('[data-txtcopy]')) { const t = seg(S.sel); return addText({ ...JSON.parse(JSON.stringify(t)), x: Math.min(CD.W - t.w, t.x + 12), y: Math.min(CD.H - t.h, t.y + 12) }); }
+    const rb = e.target.closest('[data-rot]'); if (rb && isTxt(S.sel)) { const t = seg(S.sel); mark(); t.rot = ((t.rot + +rb.dataset.rot + 540) % 360) - 180; if (t.rot === -180) t.rot = 180; return changed(); }
+    const cb = e.target.closest('[data-code]'); if (cb && isTxt(S.sel)) { const ta = $('#dspanel textarea[data-f=text]'), c = `{${cb.dataset.code}}`, a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a; ta.value = ta.value.slice(0, a) + c + ta.value.slice(b); ta.focus(); ta.setSelectionRange(a + c.length, a + c.length); ta.dispatchEvent(new Event('input', { bubbles: true })); return; } if (e.target.closest('[data-wm]')) return markClick(e.target.closest('[data-wm]').dataset.wm); if (chip) return select(chip.dataset.seg);
     if (mv) { const i = +mv.closest('tr').dataset.c, j = i + +mv.dataset.mv, c = S.draft.columns; if (!c[j]) return; mark(); [c[i], c[j]] = [c[j], c[i]]; changed(); }
   };
 
@@ -264,7 +294,7 @@ async function adminDesigner(head) {
         const W2 = h[1] === 'e' ? r0.w + dx : r0.w - dx, H2 = h[0] === 's' ? r0.h + dy : r0.h - dy, roomW = h[1] === 'e' ? CD.W - r0.x : r0.x + r0.w, roomH = h[0] === 's' ? CD.H - r0.y : r0.y + r0.h;
         const f = Math.max(0.3, Math.min((W2 * r0.w + H2 * r0.h) / (r0.w * r0.w + r0.h * r0.h), roomW / r0.w, roomH / r0.h));
         r.w = r0.w * f; r.h = r0.h * f; if (h[1] === 'w') r.x = r0.x + r0.w - r.w; if (h[0] === 'n') r.y = r0.y + r0.h - r.h;
-        for (const q of SCALE) if (q in S.draft[k]) S.draft[k][q] = d0[k][q] * f; if (k === 'table') S.draft.columns.forEach((c, i) => { c.w = d0.columns[i].w * f; });
+        const sk = seg(k), s0 = isTxt(k) ? d0.texts[+k.slice(4)] : d0[k]; for (const q of SCALE) if (q in sk) sk[q] = s0[q] * f; if (k === 'table') S.draft.columns.forEach((c, i) => { c.w = d0.columns[i].w * f; });
       } else {
         const R = r0.x + r0.w, B = r0.y + r0.h;
         if (h.includes('e')) { const a = snap(vs, [R + dx], off); gx = a[1]; r.w = Math.min(CD.W - r.x, Math.max(minW(k), r0.w + dx + a[0])); }
@@ -281,6 +311,7 @@ async function adminDesigner(head) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
     if (e.key === 'Escape' && tool) { tool = false; return boxes(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && isSup(S.sel)) { e.preventDefault(); return delSup(); }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && isTxt(S.sel)) { e.preventDefault(); return delTxt(); }
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], k = S.sel; if (!d || k === 'bubbles' || !seg(k) || seg(k).on === false) return; e.preventDefault();
     const r = rect(k), n = e.shiftKey ? 10 : 1; mark('key' + k); r.x = Math.min(CD.W - r.w, Math.max(0, r.x + d[0] * n)); r.y = Math.min(CD.H - r.h, Math.max(0, r.y + d[1] * n)); setRect(k, r); changed();
   };
@@ -297,6 +328,7 @@ async function adminDesigner(head) {
   card.onclick = async e => {
     const c = e.target.closest('[data-ds]')?.dataset.ds; if (!c) return;
     if (c === 'undo') undo();
+    if (c === 'addtxt') { if (isToc()) return toast('Text boxes are printed on the drawing pages: choose a drawing page'); addText(); setTimeout(() => { const ta = $('#dspanel textarea'); ta?.focus(); ta?.select(); }, 0); }
     if ((c === 'errn' || c === 'errp') && errs.length) errGo(S.errOpen ? S.errAt + (c === 'errn' ? 1 : -1) : S.errAt);
     if (c === 'import') $('#dsf').click();
     if (c === 'std') { mark(); S.draft = CD.std(); changed(); toast('Standard design — press Save design to use it, or Undo'); }
@@ -352,7 +384,7 @@ async function adminDesigner(head) {
   $('#dsrl').onclick = e => { const x = e.target.closest('[data-o]'); if (x) choose(hits[+x.dataset.o]); };
   const away = e => { if (!pop.isConnected) return document.removeEventListener('pointerdown', away); if (!pop.hidden && !e.target.closest('.dspick')) openList(false); }; document.addEventListener('pointerdown', away);
   const mode = one => { if (one && !S.id) return; tool = false; S.one = one; if (one) own(S.id); lastKey = ''; show(); };
-  const show = () => { if (!segs().includes(S.sel) && !(isSup(S.sel) && S.one && seg(S.sel)) && !(S.sel === 'bubbles' && !isToc())) S.sel = isToc() ? 'toc' : 'table'; drawTop = null; bar(); boxes(); panel(); paint(); };
+  const show = () => { if (!segs().includes(S.sel) && !(isSup(S.sel) && S.one && seg(S.sel)) && !(isTxt(S.sel) && seg(S.sel) && !isToc()) && !(S.sel === 'bubbles' && !isToc())) S.sel = isToc() ? 'toc' : 'table'; drawTop = null; bar(); boxes(); panel(); paint(); };
   $('#dsm').onchange = async e => { S.mid = e.target.value; plan = await catalogPlan(S.mid); style = PDF_STYLE; if (!$('#dsr')) return; S.row = ''; S.pg = 0; S.errAt = 0; flags.clear(); tool = false; pickRow(); ownFirst(); rowList(); show(); };
   $('#dsph').onchange = e => { S.photos = e.target.checked; paint(); }; $('#dsrv').onchange = e => { S.revs = e.target.checked; paint(); };
   rowList(); show();
