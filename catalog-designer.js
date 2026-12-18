@@ -19,7 +19,7 @@ async function adminDesigner(head) {
   const machines = CATALOG.filter(m => m.overviewId);
   if (!machines.length) { $('#view').innerHTML = `<div class="card">${head}<p>The designer needs one product with a top level to show a page.</p></div>`; return; }
   if (!machines.some(m => m.id === S.mid)) S.mid = machines[0].id;
-  let plan = await catalogPlan(S.mid), style = PDF_STYLE; const cache = { images: [], idx: new Map() };
+  let plan = await catalogPlan(S.mid), style = PDF_STYLE; await errorGroupsLoad(); const cache = { images: [], idx: new Map() };
   if (location.hash !== here) return;
   let saved = CD.clean(plan.cfg.design); if (!plan.cfg.design) saved.name = 'Standard';
   if (!S.all.draft || !S.all.dirty) S.all = { draft: saved, dirty: false, undo: [] };
@@ -131,15 +131,15 @@ async function adminDesigner(head) {
     const cx = (r.x + r.w / 2) / CD.W * 100, up = r.y + r.h > CD.H * 0.66, arrow = document.createElement('div'), pop = document.createElement('div'), y = up ? `bottom:calc(${100 - r.y / CD.H * 100}% + ` : `top:calc(${(r.y + r.h) / CD.H * 100}% + `;
     arrow.className = 'dsarr'; arrow.style.cssText = `left:${cx}%;${y}2px)`; arrow.innerHTML = `<svg width="16" height="30" viewBox="0 0 16 30" ${up ? 'style="transform:rotate(180deg)"' : ''}><path d="M8 30V3M2 10L8 2L14 10" fill="none" stroke="#dc2626" stroke-width="2.5"/></svg>`;
     pop.className = 'dspop'; pop.setAttribute('role', 'status'); pop.style.cssText = `left:clamp(2px, calc(${cx}% - 125px), calc(100% - 252px));${y}32px)`;
-    pop.innerHTML = `<button type="button" data-er="close" title="Close" aria-label="Close">✕</button><b>${ErrorCheck.RULES[e.rule].msg}</b><div>${e.item !== undefined ? `Item ${esc(e.item)} · ` : ''}${esc(e.number)}</div><p>${has('admin.parts.edit') ? `<button type="button" class="btn sm pri" data-er="fix">${e.rule === 'photo' ? '📷 Add photo…' : '✏ Write description…'}</button>` : ''}<button type="button" class="btn sm" data-er="ignore" title="No warning for this number any more. You can bring it back in Error check.">Ignore this one</button></p>`;
+    pop.innerHTML = `<button type="button" data-er="close" title="Close" aria-label="Close">✕</button><b>${ErrorCheck.RULES[e.rule].msg}</b><div>${e.item !== undefined ? `Item ${esc(e.item)} · ` : ''}${esc(e.number)}</div>${e.others ? `<div class="muted small">Same as ${e.others.slice(0, 4).map(esc).join(', ')}${e.others.length > 4 ? ` and ${e.others.length - 4} more` : ''}</div>` : ''}<p>${has('admin.parts.edit') ? `<button type="button" class="btn sm pri" data-er="fix">${{ photo: '📷 Add photo…', samephoto: '📷 Change photo…', desc: '✏ Write description…', samedesc: '✏ Change description…' }[e.rule]}</button>` : ''}<button type="button" class="btn sm" data-er="ignore" title="No warning for this number any more. You can bring it back in Error check.">Ignore this one</button></p>`;
     o.append(arrow, pop);
   };
   const errGo = i => { S.errAt = (i + errs.length) % errs.length; S.errOpen = true; const e = errs[S.errAt]; if (e.page === S.pg) return errPaint(); S.pg = e.page; drawTop = null; panel(); boxes(); paint(); };
-  const errReload = async () => { const id = S.mid; CATALOG = await api('/api/catalog'); const p = await catalogPlan(id); if (!$('#dsr') || S.mid !== id) return; plan = p; bar(); paint(); };
+  const errReload = async () => { const id = S.mid; CATALOG = await api('/api/catalog'); const p = await catalogPlan(id); await errorGroupsLoad(); if (!$('#dsr') || S.mid !== id) return; plan = p; bar(); paint(); };
   const errFix = e => {
-    if (e.rule === 'photo') return pickPicture(e.number, errReload);
-    modal(`<form><div class="mh">Description of ${esc(e.number)}</div><div class="mb"><label style="display:block">Description<input name="text" maxlength="120" required autocomplete="off" style="width:100%"></label><p class="muted small">It is saved for this number everywhere: in the parts lists and as the title of its drawing.</p></div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`,
-      async f => { await api('/api/admin/describe', { body: { number: e.number, text: f.text } }); toast('Description saved'); await errReload(); });
+    if (e.rule === 'photo' || e.rule === 'samephoto') return pickPicture(e.number, errReload); const old = e.rule === 'samedesc' ? plan.asm.get(S.id)?.items.find(i => i.partNo === e.number)?.part?.description || '' : '';
+    modal(`<form><div class="mh">Description of ${esc(e.number)}</div><div class="mb"><label style="display:block">Description<input name="text" maxlength="120" required autocomplete="off" style="width:100%" value="${esc(old)}"></label>${e.others ? `<p class="small">The same description is used by ${e.others.slice(0, 6).map(esc).join(', ')}${e.others.length > 6 ? ' …' : ''}.</p>` : ''}<p class="muted small">It is saved for this number everywhere: in the parts lists and as the title of its drawing.</p></div><div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Save</button></div></form>`,
+      async f => { await api('/api/admin/describe', { body: { number: e.number, text: f.text, force: e.rule === 'samedesc' } }); toast('Description saved'); await errReload(); });
     $('#modal input[name=text]').focus();
   };
   $('#dsover').addEventListener('click', async e => {

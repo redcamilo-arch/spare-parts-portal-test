@@ -419,8 +419,9 @@ window.STATIC_SITE = true;
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
     }
     if (p === '/api/admin/error-check' && M === 'POST') { need(u, 'admin.settings'); db.settings.errorCheck = ErrorCheck.change(db.settings.errorCheck, b); save(); return structuredClone(db.settings.errorCheck); }
+    if (p === '/api/admin/error-groups') { need(u, 'admin.settings'); return ErrorCheck.groups(db); }
     if (p === '/api/admin/describe' && M === 'POST') {   // error check: write a missing description
-      need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text); if (!l) throw err(400, 'Write a description that is not the number');
+      need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text, !!b.force); if (!l) throw err(400, 'Write a description that is not the number');
       for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
     }
     if (p === '/api/admin/crop-default' && M === 'POST') {   // frame in mm for new crops

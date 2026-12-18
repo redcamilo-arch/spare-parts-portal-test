@@ -7,6 +7,8 @@ var ErrorCheck = (() => {
   const RULES = {
     photo: { name: 'Photo missing', what: 'The part has no picture', msg: 'Photo missing', where: 'The empty place in the column Photo' },
     desc: { name: 'Number = description', what: 'The description is empty or only repeats the number', msg: 'Description is missing', where: 'The text in the structure, in the title or in the parts list' },
+    samephoto: { name: 'Same photo', what: 'Two or more part numbers have exactly the same picture', msg: 'Same photo as another part', where: 'The photo in the parts list' },
+    samedesc: { name: 'Same description', what: 'Two or more part numbers have the same description (capitals and spaces do not count)', msg: 'Same description as another part', where: 'The description in the parts list' },
   };
   const PLACES = { designer: 'Catalog Designer' };
   const plain = s => String(s ?? '').trim().toLowerCase();
@@ -23,28 +25,40 @@ var ErrorCheck = (() => {
     if (okKey(b?.add) && !c.ignore.includes(b.add)) c.ignore.push(b.add); if (b?.remove) c.ignore = c.ignore.filter(k => k !== b.remove);
     return c;
   }
+  /* part numbers that share a picture or a description, over all parts → { samephoto: { number: [others] }, samedesc: { … } } */
+  function groups(db) {
+    const by = f => { const m = new Map(); for (const p of Object.values(db.parts)) { const k = f(p); if (k) { if (!m.has(k)) m.set(k, []); m.get(k).push(p.partNo); } } const o = {}; for (const l of m.values()) if (l.length > 1) for (const n of l) o[n] = l.filter(x => x !== n); return o; };
+    return { samephoto: by(p => typeof p.image === 'string' && p.image), samedesc: by(p => !noText(p.partNo, p.description) && plain(p.description).replace(/\s+/g, ' ')) };
+  }
   /* write the missing description of a number: on the part and on the drawings with that number; a real text is never replaced → changed drawings, or null when there was nothing to fill in */
-  function describe(db, number, text) {
+  function describe(db, number, text, force = false) {   // force: also replace a description that is the same as another part's
     const t = String(text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120), p = Object.hasOwn(db.parts, number) ? db.parts[number] : null; if (noText(number, t)) return null;
-    let any = false; const list = []; if (p && noText(number, p.description)) { p.description = t; any = true; }
-    for (const a of db.assemblies) if (a.number === number && noText(number, a.title)) { a.title = t; any = true; list.push(a); }
+    let any = false; const list = [], old = plain(p?.description); if (p && (force || noText(number, p.description))) { p.description = t; any = true; }
+    for (const a of db.assemblies) if (a.number === number && (noText(number, a.title) || force && plain(a.title) === old)) { a.title = t; any = true; list.push(a); }
     return any ? list : null;
   }
-  return { RULES, PLACES, noText, clean, change, describe, on: (cfg, rule, place) => { const r = clean(cfg).rules[rule]; return r.on && r.in.includes(place); } };
+  return { RULES, PLACES, noText, clean, change, describe, groups, on: (cfg, rule, place) => { const r = clean(cfg).rules[rule]; return r.on && r.in.includes(place); } };
 })();
 if (typeof module === 'object' && module.exports) module.exports = ErrorCheck;
+
+let ERR_GROUPS = { samephoto: {}, samedesc: {} };   // loaded by the pages that show warnings
+async function errorGroupsLoad() { try { ERR_GROUPS = await api('/api/admin/error-groups'); } catch { ERR_GROUPS = { samephoto: {}, samedesc: {} }; } }
 
 /* the errors of one drawing in the Catalog PDF → [{ rule, number, page (0 = first page of the drawing), spot (see pg.spots), item }] */
 function catalogErrors(plan, id, D, place, { photos = true } = {}) {
   const C = ErrorCheck, cfg = C.clean(SETTINGS?.errorCheck), on = r => C.on(cfg, r, place), a = plan.asm.get(id), out = []; if (!a) return out;
-  const add = (rule, number, spot, page, item) => { if (!cfg.ignore.includes(`${rule}:${number}`)) out.push({ rule, number, spot, page, item }); };
+  const add = (rule, number, spot, page, item, others) => { if (!cfg.ignore.includes(`${rule}:${number}`)) out.push({ rule, number, spot, page, item, others }); };
   if (on('desc')) {
     if (D.tree.on) for (const x of catalogPath(plan, id)) { const b = plan.asm.get(x); if (b && !D.tree.hide.includes(x) && !(x === id && D.heading.on) && C.noText(b.number, b.title)) add('desc', b.number, 'tree:' + x, 0); }
     if (D.heading.on && C.noText(a.number, a.title)) add('desc', a.number, 'title', 0);
   }
   const list = D.table.on && plan.rows.some(r => r.id === id && r.kind === 'bom' && r.on) ? a.items : [], n = CatalogDesign.rows(D), col = c => D.columns.some(x => x.id === c && x.on);
-  const ph = photos && col('photo') && on('photo'), de = col('desc') && on('desc');
-  list.forEach((i, k) => { const p = Math.floor(k / n); if (ph && !i.part?.image) add('photo', i.partNo, 'photo:' + k, p, i.pos); if (de && C.noText(i.partNo, i.part?.description)) add('desc', i.partNo, 'desc:' + k, p, i.pos); });
+  const ph = photos && col('photo'), de = col('desc'), G = ERR_GROUPS;
+  list.forEach((i, k) => {
+    const p = Math.floor(k / n), img = !!i.part?.image, txt = !C.noText(i.partNo, i.part?.description), same = r => G[r]?.[i.partNo];
+    if (ph && !img && on('photo')) add('photo', i.partNo, 'photo:' + k, p, i.pos); if (ph && img && on('samephoto') && same('samephoto')) add('samephoto', i.partNo, 'photo:' + k, p, i.pos, same('samephoto'));
+    if (de && !txt && on('desc')) add('desc', i.partNo, 'desc:' + k, p, i.pos); if (de && txt && on('samedesc') && same('samedesc')) add('samedesc', i.partNo, 'desc:' + k, p, i.pos, same('samedesc'));
+  });
   return out;
 }
 
