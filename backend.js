@@ -424,6 +424,10 @@ window.STATIC_SITE = true;
       need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text, !!b.force); if (!l) throw err(400, 'Write a description that is not the number');
       for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
     }
+    if (p === '/api/admin/photo-defaults' && M === 'POST') {   // Photo editor: white edge in % and background tolerance
+      need(u, 'admin.parts.edit'); if (typeof b.margin !== 'number' || !(b.margin >= 0 && b.margin <= 40) || ![16, 28, 45].includes(b.tol)) throw err(400, 'The white edge must be 0 to 40 %');
+      db.settings.photoDefaults = { margin: Math.round(b.margin * 10) / 10, tol: b.tol }; save(); return db.settings.photoDefaults;
+    }
     if (p === '/api/admin/crop-default' && M === 'POST') {   // frame in mm for new crops
       need(u, 'admin.drawings'); if (typeof b.mm !== 'number' || !(b.mm >= 0 && b.mm <= 100)) throw err(400, 'The frame must be 0 to 100 mm');
       db.settings.cropMm = Math.round(b.mm * 10) / 10; save(); return { mm: db.settings.cropMm };
