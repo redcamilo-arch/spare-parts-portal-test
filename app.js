@@ -1489,6 +1489,11 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
           else if (hs) pg.link(pn.x, y, pn.x + pn.w, y + rh, no - 1, [place.x + hs.x * place.w - 70, place.y + place.h - hs.y * place.h + 55, 0]);
         }
       }
+      if (TB.on && TB.more && (p + 1) * LS_ROWS < items.length) {   // small arrow: the list goes on on the next page (and leads there)
+        const ax = TB.x + TB.w / 2, ay = top - list.length * rh - 7, s = Math.max(3, rh / 5), g = '0.6 0.62 0.66';
+        pg.line(ax - s, ay + s / 2, ax, ay - s / 2, g, 0.9); pg.line(ax, ay - s / 2, ax + s, ay + s / 2, g, 0.9);
+        if (plan.interactive) pg.link(ax - 3 * s, ay - 2 * s, ax + 3 * s, ay + 2 * s, no);
+      }
       if (TB.on && !items.length) pg.text(TB.x + TB.w / 2, top - 25, 'Parts list not included', { size: 8, color: GREY, align: 'center' });
       const B = D.bubbles, bz = B.size / 100;
       // coloured bobbles (yellow = part, green = sub-assembly), like in the portal

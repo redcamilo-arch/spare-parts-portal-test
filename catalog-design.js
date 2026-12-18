@@ -13,7 +13,7 @@
     watermark: { on: false, auto: true, gray: true, strength: 12, x: 24, y: 285, w: 423, h: 286.28 },   // picture behind the drawing (the picture itself: settings.watermark); auto = as big as the drawing, strength in %
     band: { on: true, x: 463, y: 16, w: 378.89, h: 48, bg: '#e3272b', color: '#ffffff', size: 16, label: 'SPARE PARTS LIST', labelColor: '#ffffff', labelSize: 10 },
     heading: { on: true, x: 477, y: 82, w: 336.89, h: 38, size: 17, color: '#000000', titleSize: 8.5, titleColor: '#66666b' },
-    table: { on: true, x: 477, y: 128, w: 336.89, h: 431, size: 8, row: 18, color: '#000000', headSize: 7.5, headBg: '#edf0f2', headColor: '#000000', line: '#dee0e6', zebraOn: false, zebra: '#f7f8fa', see: '#e3272b' },
+    table: { on: true, x: 477, y: 128, w: 336.89, h: 431, size: 8, row: 18, color: '#000000', headSize: 7.5, headBg: '#edf0f2', headColor: '#000000', line: '#dee0e6', zebraOn: false, zebra: '#f7f8fa', see: '#e3272b', more: true },
     footer: { on: true, x: 620, y: 571.8, w: 193.89, h: 14, size: 7, color: '#8c9199', text: 'Edition {edition}   ·   Page {page}', align: 'right' },
     toc: { x: 36, y: 62, w: 769.89, h: 456, title: 'Contents', size: 18, color: '#000000', row: 16, textSize: 9.5 },
     bubbles: { part: '#ffde57', partRing: '#c98a05', sub: '#87f0ab', subRing: '#17a34a', size: 100, partOn: true, partRingOn: true, subOn: true, subRingOn: true },
