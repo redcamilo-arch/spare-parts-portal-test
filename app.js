@@ -1281,14 +1281,14 @@ async function pdfLoadImage(url, max = 3000, cut = null, gray = false) {   // an
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.save(); g.beginPath(); g.rect(X(q.x), Y(q.y), q.w * w * s, q.h * h * s); g.clip(); g.imageSmoothingQuality = 'high';
     g.save(); g.translate(X(0.5), Y(0.5)); g.rotate(turn * Math.PI / 180); g.scale(s, s); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2); g.restore();
     if (q.clean) for (const r of q.hide) g.fillRect(X(r.x), Y(r.y), r.w * w * s, r.h * h * s); g.restore();
-    const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, page: b };
+    const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, page: b, nw: Math.round(q.w * w), nh: Math.round(q.h * h) };   // nw, nh: pixels of the object in the original drawing
   }
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
   if (gray) { const px = g.getImageData(0, 0, c.width, c.height), q = px.data; for (let i = 0; i < q.length; i += 4) q[i] = q[i + 1] = q[i + 2] = q[i] * 0.299 + q[i + 1] * 0.587 + q[i + 2] * 0.114; g.putImageData(px, 0, 0); }
   const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
-  return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height };
+  return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, nw: bmp.width, nh: bmp.height };
 }
 
 /* ---- which pages: default = the product structure; merged with the saved selection ---- */
@@ -1456,6 +1456,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       const im0 = s && pg.d.at(-1), around = im0 ? { x: im0[2], y: im0[3], w: im0[4], h: im0[5] } : { x: G.x, y: DB, w: G.w, h: DT - DB };   // what is printed of the drawing
       if (mark >= 0) pg.mark(mark, images[mark], WM.auto ? around : { x: WM.x, y: H - WM.y - WM.h, w: WM.w, h: WM.h }, WM.strength / 100);
       pg.around = { x: around.x, y: H - around.y - around.h, w: around.w, h: around.h };   // for the designer
+      if (im0) { const im = images[im0[1]], side = im0[6] === 'cw' || im0[6] === 'ccw', nw = im.nw || im.w, nh = im.nh || im.h; pg.around.px = side ? [nh, nw] : [nw, nh]; }   // drawing size in pixels
       if (G.on && !s) pg.text(G.x + G.w / 2, (DT + DB) / 2, 'Drawing not included', { size: 9, color: GREY, align: 'center' });
       pg.drawTop = H - DT;   // for the designer
 

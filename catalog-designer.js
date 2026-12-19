@@ -117,6 +117,14 @@ async function adminDesigner(head) {
       if (!el) { el = document.createElement('div'); el.className = 'dsbox dstxt'; el.dataset.k = k; el.innerHTML = `<b>Text</b>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i data-h="${h}"></i>`).join('')}`; o.append(el); }
       el.classList.toggle('sel', S.sel === k); el.classList.toggle('off', !t.on); place(el, rect(k)); el.style.transform = t.rot ? `rotate(${t.rot}deg)` : '';
     }
+    let ms = $('.dsmeas', o); const px = !isToc() && S.draft.drawing.on && around?.px;   // width and height of the drawing in pixels: red = the longer side, blue = the shorter
+    if (!px) ms?.remove(); else {
+      if (!ms) { ms = document.createElement('div'); ms.className = 'dsmeas'; ms.innerHTML = '<div class="mw"><span></span></div><div class="mh"><span></span></div>'; o.append(ms); }
+      const [pw, ph] = px, wide = pw >= ph, pc = Math.round(Math.min(pw, ph) / Math.max(pw, ph) * 100), sq = `Short side = ${pc} % of the long side (100 % = square)`;
+      place(ms, around); const [sw, sh] = $$('span', ms);
+      sw.textContent = `${pw} px`; sh.textContent = `${ph} px`;
+      ms.firstChild.className = 'mw ' + (wide ? 'big' : 'small'); ms.lastChild.className = 'mh ' + (wide ? 'small' : 'big'); ms.title = `Drawing: ${pw} × ${ph} px · ${sq}`; sw.title = sh.title = ms.title;
+    }
     const list = isToc() ? [] : sups(); for (const el of $$('.dssup', o)) if (!list.some(q => q[0] === el.dataset.k)) el.remove();
     for (const [k] of list) {
       let el = $(`.dssup[data-k="${k}"]`, o);
