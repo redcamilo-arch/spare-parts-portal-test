@@ -170,6 +170,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   if (!asmId) asmId = (CATALOG.find(m => m.overviewId) || CATALOG[0]).overviewId;
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
   const mine = CATALOG.filter(m => m.overviewId && (m.overviewId === a.id || (m.assemblyIds || []).includes(a.id)));
+  if (!has('admin.drawings') && mine.length && mine.every(m => m.locked)) { const D = ForsideDesign.get(SETTINGS?.forside); $('#view').innerHTML = `<div class="card plockpage"><h2>🔒 ${esc(mine[0].name)}</h2><p class="muted">${esc(D.locked.note || 'This product is locked.')}</p><a class="btn" href="#/catalog">‹ All products</a></div>`; return; }
   const tree = (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = has('order.create');
@@ -627,7 +628,7 @@ async function viewAdmin(tab) {
   const tabs = adminTabs();
   tab = adminTabsAll().some(t => t[0] === tab) ? tab : tabs[0][0];   // a hidden page still opens from a link
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, errors: adminErrorCheck, ipdf: adminInteractivePdf, photos: adminPhotoEditor, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { datasheet: adminDataSheet, fdesign: adminForsideDesign, atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, errors: adminErrorCheck, ipdf: adminInteractivePdf, photos: adminPhotoEditor, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -2265,15 +2266,21 @@ const productPhoto = m => m.photo || m.overview?.image || null;
 function productsSorted(all = false) {
   return CATALOG.filter(m => all || !m.hidden).slice().sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
 }
+function forsideCards(list, cfg, asCustomer = !has('admin.drawings')) {   // the product cards; cfg = settings.forside
+  const D = ForsideDesign.get(cfg);
+  return list.map(m => { const shut = m.locked && asCustomer, tag = shut ? 'div' : 'a';
+    return `<${tag} class="pcard${m.hidden ? ' phidden' : ''}${m.locked ? ' plocked' : ''}" ${shut ? `title="${esc(D.locked.note || D.locked.label)}"` : `href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}"`}>
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden && D.hidden.show && D.hidden.label ? ` <span class="badge b-warn">${esc(D.hidden.label)}</span>` : ''}${m.locked && D.locked.label ? ` <span class="badge b-gray plockb">${esc(D.locked.label)}</span>` : ''}
+        ${m.description && D.showText ? `<p>${esc(m.description)}</p>` : ''}${m.locked && D.locked.note ? `<div class="pnote">${esc(D.locked.note)}</div>` : ''}</div></${tag}>`; }).join('');
+}
+const forsideAttrs = cfg => { const D = ForsideDesign.get(cfg); return `class="forside${D.shadow ? '' : ' noshadow'}" style="${ForsideDesign.vars(cfg)}"`; };
 async function viewForside() {
   const list = productsSorted(has('admin.drawings'));
-  $('#view').innerHTML = `<div class="forside">
+  $('#view').innerHTML = `<div ${forsideAttrs(SETTINGS?.forside)}>
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
       ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
-    ${list.length ? `<div class="pgrid">${list.map(m => `<a class="pcard${m.hidden ? ' phidden' : ''}" href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}">
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.pdf && has('catalog.pdf') ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
-      <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden ? ' <span class="badge b-warn">hidden</span>' : ''}
-        ${m.description ? `<p>${esc(m.description)}</p>` : ''}</div></a>`).join('')}</div>`
+    ${list.length ? `<div class="pgrid">${forsideCards(list, SETTINGS?.forside)}</div>`
       : '<div class="card muted">No products yet.</div>'}</div>`;
   $('#view').onclick = e => { const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
 }
@@ -2323,7 +2330,7 @@ async function adminForside(head) {
         <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
         <label>Description (shown under the photo) <textarea name="description" rows="3" maxlength="600">${esc(m.description || '')}</textarea></label>
         <div class="row"><span class="nowrap"><button type="button" class="btn sm" data-fmv="-1" title="Move earlier on the front page" ${list.indexOf(m) ? '' : 'disabled'}>↑</button><button type="button" class="btn sm" data-fmv="1" title="Move later on the front page" ${list.indexOf(m) < list.length - 1 ? '' : 'disabled'}>↓</button></span> <span class="small muted">place ${list.indexOf(m) + 1} of ${list.length}</span><input name="order" type="hidden" value="${m.order || 0}">
-          <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label></div>
+          <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label> <label class="chk" title="Customers see the card but can not open the product"><input type="checkbox" name="locked" ${m.locked ? 'checked' : ''}> 🔒 Locked for customers</label></div>
         <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : 'not chosen yet'}</b> · <a href="#/admin/top" data-gotop>${m.overview ? 'change' : '★ choose'} ›</a></div>
         <div class="row"><button class="btn pri">Save</button><span class="grow"></span><button type="button" class="btn bad" data-pdel1>🗑 Delete product…</button></div></div></form>`).join('')}</div></div>`;
   const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminForside(head); };
@@ -2337,7 +2344,7 @@ async function adminForside(head) {
   $$('.fcard').forEach(f => {
     const id = f.dataset.m;
     f.onsubmit = async e => { e.preventDefault(); const d = new FormData(f);
-      try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden') } }); reload('Saved'); } catch (er) { toast(er.message); } };
+      try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden'), locked: !!d.get('locked') } }); reload('Saved'); } catch (er) { toast(er.message); } };
     $('[data-photo]', f).onchange = async e => { const file = e.target.files[0]; if (!file) return;
       try { await api('/api/admin/machines/' + id, { body: { photo: await fileToJpeg(file) } }); reload('Photo saved'); } catch (er) { toast(er.message); } };
     const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await api('/api/admin/machines/' + id, { body: { photo: null } }); reload('Photo removed'); };
@@ -2948,7 +2955,7 @@ new MutationObserver(() => document.querySelectorAll('select.asmpick:not([data-e
 /** Administration tabs this account may open (by its rights) */
 const adminTabs = () => adminTabsAll().filter(t => t[0] === 'atools' || toolOn('tab:' + t[0]));   // without the pages hidden in Administrator tools
 function adminTabsAll() {
-  return [['forside', '🏠 Forside', has('admin.drawings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
+  return [['datasheet', '📋 Data sheet', has('admin.parts', 'admin.parts.edit', 'admin.drawings', 'admin.customers', 'admin.customers.edit', 'admin.revlog')], ['forside', '🏠 Forside', has('admin.drawings')], ['fdesign', '🖌 Forside designer', has('admin.settings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
     ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
     ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
@@ -3079,8 +3086,7 @@ function showSignup() {
 /* ---- small part pictures: with the mouse over one, a bigger window opens on top of it; moving the mouse moves the
    picture (every corner can be seen), the wheel zooms in and out. Off with Administrator tools › Look around (thumbpan) ---- */
 (() => {
-  let box = null, src = null, z = 1, nat = null, last = [0.5, 0.5];
-  const S = 160;   // size of the window in px
+  let box = null, src = null, z = 1, nat = null, last = [0.5, 0.5], S = 114;   // S: size of the square = the picture made 2.6 times bigger, as before; it never changes, only its content
   const close = () => { box?.remove(); box = null; src?.classList.remove('pan'); src = null; };
   const paint = () => {
     if (!box || !nat) return;
@@ -3091,8 +3097,8 @@ function showSignup() {
   document.addEventListener('mouseover', e => {
     const im = e.target.closest?.('img.thumb, img.plimg'); if (!im || im === src || !toolOn('thumbpan') || !im.complete || !im.naturalWidth) return;
     close(); src = im; im.classList.add('pan'); z = 1; last = [0.5, 0.5]; nat = { w: im.naturalWidth, h: im.naturalHeight };
-    const r = im.getBoundingClientRect(); box = document.createElement('div'); box.className = 'thpan'; box.title = 'Move the mouse to look around · wheel = zoom · click = details';
-    box.style.cssText = `left:${Math.max(4, Math.min(innerWidth - S - 4, r.left + r.width / 2 - S / 2))}px;top:${Math.max(4, Math.min(innerHeight - S - 4, r.top + r.height / 2 - S / 2))}px;background-image:url("${im.currentSrc || im.src}")`;
+    const r = im.getBoundingClientRect(); S = Math.round(Math.max(r.width, r.height) * 2.6); box = document.createElement('div'); box.className = 'thpan'; box.title = 'Move the mouse to look around · wheel = zoom · click = details';
+    box.style.cssText = `width:${S}px;height:${S}px;left:${Math.max(4, Math.min(innerWidth - S - 4, r.left + r.width / 2 - S / 2))}px;top:${Math.max(4, Math.min(innerHeight - S - 4, r.top + r.height / 2 - S / 2))}px;background-image:url("${im.currentSrc || im.src}")`;
     box.onmousemove = ev => { const b = box.getBoundingClientRect(); last = [Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height))]; paint(); };
     box.onmouseleave = close;
     box.addEventListener('wheel', ev => { ev.preventDefault(); z = Math.min(10, Math.max(1, z * (ev.deltaY < 0 ? 1.25 : 0.8))); paint(); }, { passive: false });
@@ -3101,3 +3107,78 @@ function showSignup() {
   });
   addEventListener('scroll', close, true); addEventListener('hashchange', close);
 })();
+
+/* ---- Administration › Forside designer: how the product cards look (size, space, text, transparency, hidden, locked) ---- */
+async function adminForsideDesign(head) {
+  let cfg = ForsideDesign.get(SETTINGS?.forside), saved = JSON.stringify(cfg);
+  const R = (k, label, lo, hi, unit = 'px', step = 1) => ({ k, label, lo, hi, unit, step }), C = (k, label) => ({ k, label, ck: 1 }), T = (k, label) => ({ k, label, tx: 1 }), O = (k, label, opts) => ({ k, label, opts });
+  const GROUPS = [
+    ['Cards', [R('cardW', 'Width (smallest)', 100, 600), R('photoH', 'Photo height', 60, 600), R('gap', 'Space between', 0, 80), R('pad', 'Space inside', 0, 40), R('radius', 'Round corners', 0, 40), R('opacity', 'Visible', 10, 100, '%', 5),
+      O('fit', 'Photo', [['contain', 'Whole photo'], ['cover', 'Fill the box (cut)']]), C('shadow', 'Lift the card under the mouse')]],
+    ['Text', [R('seriesSize', 'Series size', 8, 30, 'px', 0.5), R('titleSize', 'Name size', 9, 48, 'px', 0.5), R('textSize', 'Description size', 8, 30, 'px', 0.5), R('lines', 'Description lines', 1, 12, ''),
+      O('align', 'Alignment', [['left', 'Left'], ['center', 'Centre']]), C('showText', 'Show the description')]],
+    ['Hidden product (only administrators see it)', [R('hidden.opacity', 'Visible', 10, 100, '%', 5), C('hidden.gray', 'Black and white'), R('hidden.blur', 'Blur', 0, 12), C('hidden.show', 'Show the label'), T('hidden.label', 'Label')]],
+    ['Locked product (customers see it, can not open it)', [R('locked.opacity', 'Visible', 10, 100, '%', 5), C('locked.gray', 'Black and white'), R('locked.blur', 'Blur', 0, 12), C('locked.icon', 'Padlock on the photo'), T('locked.label', 'Label'), T('locked.note', 'Text under the name')]],
+  ];
+  const getK = k => k.split('.').reduce((o, x) => o?.[x], cfg), setK = (k, v) => { const p = k.split('.'); if (p.length > 1) cfg[p[0]][p[1]] = v; else cfg[k] = v; };
+  const list = productsSorted(true), ex = list.find(m => productPhoto(m)) || list[0];
+  const sample = ex ? [{ ...ex, hidden: false, locked: false }, { ...ex, hidden: true, locked: false }, { ...ex, hidden: false, locked: true }] : [];
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">How the product cards of the front page look. The preview on the right changes while you move the sliders; customers see it after <b>Save</b>. To hide or lock a product: tick it in <a href="#/admin/forside">🏠 Forside</a>.</p>
+    <div class="fdgrid"><div class="fdctl">${GROUPS.map(([g, items]) => `<h4>${g}</h4>${items.map(i => i.ck ? `<label class="ck"><input type="checkbox" data-k="${i.k}"> ${i.label}</label>`
+      : i.tx ? `<label class="tx">${i.label}<input data-k="${i.k}" maxlength="80"></label>`
+      : i.opts ? `<label class="tx">${i.label}<select data-k="${i.k}">${i.opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
+      : `<label>${i.label}<input type="range" data-k="${i.k}" min="${i.lo}" max="${i.hi}" step="${i.step}"><output data-o="${i.k}"></output></label>`).join('')}`).join('')}
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="fdsave">Save</button><button class="btn" id="fdundo">Discard</button><button class="btn" id="fdstd" title="Back to the standard look (press Save to keep it)">Standard</button></div></div>
+      <div class="fdprev"><h5>Front page</h5><div id="fdp1"></div><h5>Normal · hidden · locked (as a customer sees a locked product)</h5><div id="fdp2"></div></div></div></div>`;
+  const unit = Object.fromEntries(GROUPS.flatMap(g => g[1]).map(i => [i.k, i.unit]));
+  const fill = () => $$('[data-k]').forEach(el => { const v = getK(el.dataset.k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; const o = $(`[data-o="${el.dataset.k}"]`); if (o) o.textContent = v + (unit[el.dataset.k] || ''); });
+  const paint = () => {
+    $('#fdp1').innerHTML = `<div ${forsideAttrs(cfg)}><div class="pgrid">${forsideCards(list, cfg, false)}</div></div>`;
+    $('#fdp2').innerHTML = `<div ${forsideAttrs(cfg)}><div class="pgrid">${forsideCards(sample.slice(0, 2), cfg, false)}${forsideCards(sample.slice(2), cfg, true)}</div></div>`;
+    $('#fdsave').textContent = JSON.stringify(cfg) !== saved ? 'Save •' : 'Save';
+    $$('#fdp1 a, #fdp2 a').forEach(a => a.onclick = e => e.preventDefault());
+  };
+  $('.fdctl').oninput = e => { const el = e.target.closest('[data-k]'); if (!el) return; setK(el.dataset.k, el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value); fill(); paint(); };
+  $('#fdstd').onclick = () => { cfg = ForsideDesign.get(null); fill(); paint(); };
+  $('#fdundo').onclick = () => { cfg = JSON.parse(saved); fill(); paint(); };
+  $('#fdsave').onclick = async () => { try { const r = await api('/api/admin/forside-design', { body: cfg }); SETTINGS = { ...SETTINGS, forside: r }; cfg = ForsideDesign.get(r); saved = JSON.stringify(cfg); fill(); paint(); toast('Front page design saved'); } catch (er) { toast(er.message); } };
+  fill(); paint();
+}
+
+/* ---- Administration › Data sheet: every table with all its columns, read only; a filter above each column ---- */
+async function adminDataSheet(head) {
+  const tabs = Object.entries(DataSheet.TABLES).filter(([, [, r]]) => has(...r));
+  let t = sessionStorage.getItem('dsTable'); if (!tabs.some(x => x[0] === t)) t = tabs[0]?.[0];
+  $('#view').innerHTML = `<div class="card">${head}
+    <p class="muted small">All the data as a sheet — only to look at, nothing can be changed here. Type above a column to filter it (<b>&gt;10</b>, <b>&lt;5</b> and <b>=text</b> also work); click a column name to sort.</p>
+    <div class="row dstop"><select id="dst">${tabs.map(([k, [n]]) => `<option value="${k}" ${k === t ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <input id="dsall" placeholder="Filter all columns…" style="min-width:260px"><button class="btn" id="dsclr">✖ Clear filters</button><span class="small muted" id="dsn"></span></div>
+    <div class="dswrap" id="dsw"><p class="muted">Loading…</p></div></div>`;
+  let data = [], cols = [], sort = null, f = {};
+  const match = (v, q) => { const s = String(v ?? '').toLowerCase(); q = q.trim().toLowerCase(); if (!q) return true;
+    const n = q.match(/^([<>])\s*(-?[\d.,]+)$/); if (n) { const x = parseFloat(String(v).replace(',', '.')), y = parseFloat(n[2].replace(',', '.')); return Number.isFinite(x) && (n[1] === '>' ? x > y : x < y); }
+    if (q[0] === '=') return s === q.slice(1); return s.includes(q); };
+  const draw = () => {
+    const all = $('#dsall').value;
+    let list = data.filter(r => (!all.trim() || cols.some(c => match(r[c], all))) && cols.every(c => !f[c] || match(r[c], f[c])));
+    if (sort) { const [c, d] = sort; list = list.slice().sort((a, b) => { const x = a[c], y = b[c], nx = +x, ny = +y; return d * (x !== '' && y !== '' && !isNaN(nx) && !isNaN(ny) ? nx - ny : String(x).localeCompare(String(y), 'en', { numeric: true })); }); }
+    $('#dsn').textContent = `${list.length} of ${data.length} lines · ${cols.length} columns`;
+    $('#dsbody').innerHTML = list.map(r => `<tr>${cols.map(c => `<td title="${esc(String(r[c]))}">${esc(String(r[c]))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="muted">No lines</td></tr>`;
+    $$('#dsw th[data-c]').forEach(th => th.dataset.s = sort?.[0] === th.dataset.c ? (sort[1] > 0 ? '▲' : '▼') : '');
+  };
+  const load = async () => {
+    sessionStorage.setItem('dsTable', t); f = {}; sort = null;
+    try { data = await api('/api/admin/data-sheet/' + t); } catch (er) { $('#dsw').innerHTML = `<p class="muted">${esc(er.message)}</p>`; return; }
+    const seen = new Set(); data.forEach(r => Object.keys(r).forEach(k => seen.add(k))); cols = [...seen];
+    data = data.map(r => Object.fromEntries(cols.map(c => [c, r[c] ?? ''])));
+    $('#dsw').innerHTML = `<table class="dstab"><thead><tr>${cols.map(c => `<th data-c="${esc(c)}">${esc(c)}</th>`).join('')}</tr><tr class="dsfrow">${cols.map(c => `<th><input data-f="${esc(c)}" placeholder="filter"></th>`).join('')}</tr></thead><tbody id="dsbody"></tbody></table>`;
+    $('#dsw').oninput = e => { const i = e.target.closest('[data-f]'); if (i) { f[i.dataset.f] = i.value; draw(); } };
+    $$('#dsw th[data-c]').forEach(th => th.onclick = () => { sort = sort?.[0] === th.dataset.c ? (sort[1] > 0 ? [th.dataset.c, -1] : null) : [th.dataset.c, 1]; draw(); });
+    draw();
+  };
+  $('#dst').onchange = e => { t = e.target.value; $('#dsall').value = ''; load(); };
+  $('#dsall').oninput = draw;
+  $('#dsclr').onclick = () => { $('#dsall').value = ''; f = {}; $$('[data-f]').forEach(i => i.value = ''); draw(); };
+  if (t) load(); else $('#dsw').innerHTML = '<p class="muted">You have no right to see any of the tables.</p>';
+}

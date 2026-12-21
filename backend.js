@@ -426,6 +426,8 @@ window.STATIC_SITE = true;
       need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text, !!b.force); if (!l) throw err(400, 'Write a description that is not the number');
       for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
     }
+    if ((m = p.match(/^\/api\/admin\/data-sheet\/(\w+)$/))) { const t = DataSheet.TABLES[m[1]]; if (!t) throw err(404, 'Unknown table'); need(u, ...t[1]); return DataSheet.rows(db, m[1]); }
+    if (p === '/api/admin/forside-design' && M === 'POST') { need(u, 'admin.settings'); db.settings.forside = ForsideDesign.clean(b); save(); return db.settings.forside; }
     if (p === '/api/admin/interactive-pdf' && M === 'POST') { need(u, 'admin.settings'); db.settings.interactivePdf = InteractivePdf.clean(b); save(); return db.settings.interactivePdf; }
     if (p === '/api/admin/photo-defaults' && M === 'POST') {   // Photo editor: white edge in % and background tolerance
       need(u, 'admin.parts.edit'); if (typeof b.margin !== 'number' || !(b.margin >= 0 && b.margin <= 40) || ![16, 28, 45].includes(b.tol)) throw err(400, 'The white edge must be 0 to 40 %');

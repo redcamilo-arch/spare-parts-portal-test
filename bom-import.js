@@ -228,6 +228,7 @@
     if (b.description !== undefined) m.description = String(b.description).trim().slice(0, 600);
     if (b.order !== undefined) m.order = Math.round(+b.order || 0);
     if (b.hidden !== undefined) m.hidden = !!b.hidden;
+    if (b.locked !== undefined) { if (b.locked) m.locked = true; else delete m.locked; }   // customers see the card but can not open it
     if (b.photo === null || b.photo === '') delete m.photo;
     else if (b.photo !== undefined) {
       if (typeof b.photo !== 'string' || b.photo.length > 2200000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.photo)) throw err(400, 'Photo must be a JPEG/PNG/WebP under ~1.5 MB');
