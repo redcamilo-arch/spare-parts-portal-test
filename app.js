@@ -3064,3 +3064,29 @@ function showSignup() {
   }
   f.classList.remove('hidden');
 }
+
+/* ---- small part pictures: with the mouse over one, a bigger window opens on top of it; moving the mouse moves the
+   picture (every corner can be seen), the wheel zooms in and out. Off with Administrator tools › Look around (thumbpan) ---- */
+(() => {
+  let box = null, src = null, z = 1, nat = null, last = [0.5, 0.5];
+  const S = 160;   // size of the window in px
+  const close = () => { box?.remove(); box = null; src?.classList.remove('pan'); src = null; };
+  const paint = () => {
+    if (!box || !nat) return;
+    const f = Math.min(S / nat.w, S / nat.h) * z, w = nat.w * f, h = nat.h * f, [rx, ry] = last;
+    const x = w <= S ? (S - w) / 2 : (S - w) * rx, y = h <= S ? (S - h) / 2 : (S - h) * ry;
+    box.style.backgroundSize = `${w}px ${h}px`; box.style.backgroundPosition = `${x}px ${y}px`; box.dataset.z = z > 1.01 ? `${Math.round(z * 100)} %` : '';
+  };
+  document.addEventListener('mouseover', e => {
+    const im = e.target.closest?.('img.thumb, img.plimg'); if (!im || im === src || !toolOn('thumbpan') || !im.complete || !im.naturalWidth) return;
+    close(); src = im; im.classList.add('pan'); z = 1; last = [0.5, 0.5]; nat = { w: im.naturalWidth, h: im.naturalHeight };
+    const r = im.getBoundingClientRect(); box = document.createElement('div'); box.className = 'thpan'; box.title = 'Move the mouse to look around · wheel = zoom · click = details';
+    box.style.cssText = `left:${Math.max(4, Math.min(innerWidth - S - 4, r.left + r.width / 2 - S / 2))}px;top:${Math.max(4, Math.min(innerHeight - S - 4, r.top + r.height / 2 - S / 2))}px;background-image:url("${im.currentSrc || im.src}")`;
+    box.onmousemove = ev => { const b = box.getBoundingClientRect(); last = [Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height))]; paint(); };
+    box.onmouseleave = close;
+    box.addEventListener('wheel', ev => { ev.preventDefault(); z = Math.min(10, Math.max(1, z * (ev.deltaY < 0 ? 1.25 : 0.8))); paint(); }, { passive: false });
+    box.onclick = () => { const t = src; close(); t?.click(); };
+    document.body.append(box); paint();
+  });
+  addEventListener('scroll', close, true); addEventListener('hashchange', close);
+})();
