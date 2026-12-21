@@ -415,7 +415,7 @@ window.STATIC_SITE = true;
       need(u, 'catalog.makepdf', 'admin.settings');
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const cfg = db.settings.catalogPdf?.[mc.id] || {};
-      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, order: cfg.order !== false, interactivePdf: InteractivePdf.clean(db.settings.interactivePdf), revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, designs: structuredClone(db.settings.drawingDesigns || {}), watermark: db.settings.watermark ? img(db.settings.watermark) : null, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
+      return { id: mc.id, name: mc.name, model: mc.model, cover: mc.cover ? img(mc.cover) : null, back: mc.back ? img(mc.back) : null, layout: cfg.layout || null, edition: cfg.edition || '', pageStyle: cfg.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!cfg.interactive, colored: cfg.colored !== false, order: cfg.order !== false, compress: cfg.compress || 'normal', interactivePdf: InteractivePdf.clean(db.settings.interactivePdf), revisions: !!cfg.revisions, photos: cfg.photos !== false, design: db.settings.catalogDesign || null, designs: structuredClone(db.settings.drawingDesigns || {}), watermark: db.settings.watermark ? img(db.settings.watermark) : null, savedAt: cfg.savedAt || null, savedBy: cfg.savedBy || null };
     }
     if (p === '/api/admin/catalog-design' && M === 'POST') {   // Catalog Designer: one design for all products (null = standard)
       need(u, 'admin.settings'); db.settings.catalogDesign = b.design ? window.CatalogDesign.clean(b.design) : null; save(); return { design: db.settings.catalogDesign };
@@ -454,7 +454,7 @@ window.STATIC_SITE = true;
       const mc = db.machines.find(x => x.id === m[1]); if (!mc) throw err(404, 'Not found');
       const layout = window.BomImport.cleanLayout(b.layout, v => v);
       db.settings.catalogPdf ??= {};
-      db.settings.catalogPdf[mc.id] = { layout, edition: String(b.edition || '').slice(0, 60), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!b.interactive, colored: !!b.colored, order: b.order !== false, revisions: !!b.revisions, photos: b.photos !== false, savedAt: new Date().toISOString(), savedBy: u.name || u.email };
+      db.settings.catalogPdf[mc.id] = { layout, edition: String(b.edition || '').slice(0, 60), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape', interactive: !!b.interactive, colored: !!b.colored, order: b.order !== false, compress: ['high', 'total'].includes(b.compress) ? b.compress : 'normal', revisions: !!b.revisions, photos: b.photos !== false, savedAt: new Date().toISOString(), savedBy: u.name || u.email };
       save(); return db.settings.catalogPdf[mc.id];
     }
     if (p === '/api/admin/drawings') {

@@ -1257,7 +1257,7 @@ function pdfBuild(pages, images, title, form = null) {   // form: { scripts: { k
   write(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const d = new Date(), pad = v => String(v).padStart(2, '0');
   write(5, `<< /Title ${pdfStr(title)} /Producer ${pdfStr('Spare Parts Portal')} /CreationDate (D:${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}) >>`);
-  images.forEach((im, k) => write(imgBase + k, `<< /Type /XObject /Subtype /Image /Width ${im.pw} /Height ${im.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>`, im.bytes));
+  images.forEach((im, k) => write(imgBase + k, `<< /Type /XObject /Subtype /Image /Width ${im.pw} /Height ${im.ph} ${im.bw ? '/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode' : '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'} /Length ${im.bytes.length} >>`, im.bytes));
   // ---- form fields (tick boxes, text fields, buttons): one field per name, several widgets of one name = kids ----
   let next = total; const all = pages.flatMap((pg, i) => (pg.fields || []).map(f => ({ ...f, pi: i }))), groups = new Map(), top = [], widgetsOf = pages.map(() => []), js = {}, ap = {};
   for (const f of all) { if (!groups.has(f.name)) groups.set(f.name, []); groups.get(f.name).push(f); }
@@ -1275,7 +1275,7 @@ function pdfBuild(pages, images, title, form = null) {   // form: { scripts: { k
     const xo = [...pg.imgs].map(k => `/Im${k} ${imgBase + k} 0 R`).join(' ');
     const annots = (pg.links || []).filter(l => l.page < pages.length).map(l => `<< /Type /Annot /Subtype /Link /Rect [${l.r.map(pdfNum).join(' ')}] /Border [0 0 0] /H /I /Dest [${pageBase + l.page * 2} 0 R /XYZ ${l.xyz ? `${pdfNum(l.xyz[0])} ${pdfNum(l.xyz[1])}` : `0 ${pdfNum(pages[l.page].h)}`} 0] >>`).join(' ') + widgetsOf[i].map(n => ` ${n} 0 R`).join('');
     write(pageBase + i * 2, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNum(pg.w)} ${pdfNum(pg.h)}]${pg.rot ? ` /Rotate ${pg.rot}` : ''} /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /ExtGState << /GA << /ca 0.4 >>${Object.entries(pg.gs || {}).map(([n, v]) => ` /${n} << ${v} >>`).join('')} >>${xo ? ` /XObject << ${xo} >>` : ''} >>${pg.gs?.GM ? ' /Group << /S /Transparency /CS /DeviceRGB >>' : ''}${annots ? ` /Annots [${annots}]` : ''} /Contents ${pageBase + i * 2 + 1} 0 R >>`);
-    write(pageBase + i * 2 + 1, `<< /Length ${content.length} >>`, content);
+    write(pageBase + i * 2 + 1, `<< /Length ${(pg.z || content).length}${pg.z ? ' /Filter /FlateDecode' : ''} >>`, pg.z || content);   // z: the content packed (compression High / Total)
   });
   for (const [n, s] of fieldObjs) write(n, s);
   for (const [k, n] of Object.entries(js)) { const b = enc.encode(form.scripts[k].replace(/[^\x00-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))); write(n, `<< /Length ${b.length} >>`, b); }   // only ASCII: other letters as \uXXXX
@@ -1286,7 +1286,14 @@ function pdfBuild(pages, images, title, form = null) {   // form: { scripts: { k
   push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
-async function pdfLoadImage(url, max = 3000, cut = null, gray = false) {   // any picture → JPEG bytes (white background), max 3000 px
+const pdfDeflate = async u8 => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());   // zlib = PDF FlateDecode
+async function pdfEncode(c, q = 0.92, bw = false) {   // canvas → { bytes, filter } : JPEG, or black/white 1 bit packed and deflated (line drawings)
+  if (!bw) { const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); return { bytes: new Uint8Array(await jpg.arrayBuffer()) }; }
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data, row = (W + 7) >> 3, out = new Uint8Array(row * H).fill(255);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; if (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < 150) out[y * row + (x >> 3)] &= ~(0x80 >> (x & 7)); }
+  return { bytes: await pdfDeflate(out), bw: true };
+}
+async function pdfLoadImage(url, max = 3000, cut = null, gray = false, { q = 0.92, bw = false } = {}) {   // q: JPEG quality; bw: black/white (only for the PDF file, not the preview)   // any picture → JPEG bytes (white background), max 3000 px
   // via <img> (allowed by the page security policy for self, data: and blob: images — fetch() of blob: is not)
   const bmp = new Image();
   await new Promise((ok, ko) => { bmp.onload = ok; bmp.onerror = () => ko(new Error('Picture could not be read: ' + String(url).slice(0, 80))); bmp.src = url; });   // (onload: decode() can hang in some browsers)
@@ -1296,14 +1303,13 @@ async function pdfLoadImage(url, max = 3000, cut = null, gray = false) {   // an
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.save(); g.beginPath(); g.rect(X(q.x), Y(q.y), q.w * w * s, q.h * h * s); g.clip(); g.imageSmoothingQuality = 'high';
     g.save(); g.translate(X(0.5), Y(0.5)); g.rotate(turn * Math.PI / 180); g.scale(s, s); g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2); g.restore();
     if (q.clean) for (const r of q.hide) g.fillRect(X(r.x), Y(r.y), r.w * w * s, r.h * h * s); g.restore();
-    const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, page: b, nw: Math.round(q.w * w), nh: Math.round(q.h * h) };   // nw, nh: pixels of the object in the original drawing
+    return { ...await pdfEncode(c, q, bw), pw: c.width, ph: c.height, w: c.width, h: c.height, page: b, nw: Math.round(q.w * w), nh: Math.round(q.h * h) };   // nw, nh: pixels of the object in the original drawing
   }
   const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
   if (gray) { const px = g.getImageData(0, 0, c.width, c.height), q = px.data; for (let i = 0; i < q.length; i += 4) q[i] = q[i + 1] = q[i + 2] = q[i] * 0.299 + q[i + 1] * 0.587 + q[i + 2] * 0.114; g.putImageData(px, 0, 0); }
-  const jpg = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
-  return { bytes: new Uint8Array(await jpg.arrayBuffer()), pw: c.width, ph: c.height, w: c.width, h: c.height, nw: bmp.width, nh: bmp.height };
+  return { ...await pdfEncode(c, Math.min(q, 0.9), bw), pw: c.width, ph: c.height, w: c.width, h: c.height, nw: bmp.width, nh: bmp.height };
 }
 
 /* ---- which pages: default = the product structure; merged with the saved selection ---- */
@@ -1387,8 +1393,10 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   const ver = document.querySelector('meta[name="app-version"]')?.content || '';
   const today = new Date().toISOString().slice(0, 10), product = m.model || m.name;
   const images = cache?.images || [], imgIdx = cache?.idx || new Map(), pages = [];
-  const loadImg = async url => { if (!imgIdx.has(url)) { imgIdx.set(url, images.length); images.push(await pdfLoadImage(url)); } return imgIdx.get(url); };
-  const loadSheet = async s => { if (!s.crop?.on) return loadImg(s.image); const key = 'crop:' + JSON.stringify([s.crop, s.rotate]) + s.image; if (!imgIdx.has(key)) { const im = await pdfLoadImage(s.image, 3000, s); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
+  // compression: normal = as always; high = smaller pictures + packed pages; total = also drawings in black/white (1 bit)
+  const ZL = only ? 'normal' : plan.compress || 'normal', ZQ = { normal: { pic: [3000, 0.92], dwg: [3000, 0.92], th: [160, 0.92], wm: 1600 }, high: { pic: [2000, 0.8], dwg: [2000, 0.8], th: [160, 0.75], wm: 1200 }, total: { pic: [1500, 0.7], dwg: [2200, 0.8, true], th: [120, 0.6], wm: 900 } }[ZL] || {};
+  const loadImg = async (url, kind = 'pic') => { const key = (kind === 'dwg' ? 'dwg:' : '') + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); const [mx, q, bw] = ZQ[kind]; images.push(await pdfLoadImage(url, mx, null, false, { q, bw })); } return imgIdx.get(key); };
+  const loadSheet = async s => { if (!s.crop?.on) return loadImg(s.image, 'dwg'); const key = 'crop:' + JSON.stringify([s.crop, s.rotate]) + s.image; if (!imgIdx.has(key)) { const im = await pdfLoadImage(s.image, ZQ.dwg[0], s, false, { q: ZQ.dwg[1], bw: ZQ.dwg[2] }); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
   const sheetTurn = s => !s || s.crop?.on ? 0 : ((+s.rotate || 0) % 360 + 360) % 360;   // a cropped picture already stands the right way up
   const L = 36, R = PDF_W - 36;
   const band = (pg, sub, lm = L) => {
@@ -1415,8 +1423,8 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
   // picture of a drawing page: the drawing of the portal, or the picture chosen for this PDF instead
   const sheetOf = x => x.image ? { image: x.image, rotate: 0, hotspots: [], text: x.text } : onlyCrop(asm.get(x.id)?.sheets?.[x.sheet]);
   const onlyCrop = s => { const c = s?.crop; return c?.on ? { ...s, hotspots: (s.hotspots || []).filter(h => h.x >= c.x && h.x <= c.x + c.w && h.y >= c.y && h.y <= c.y + c.h && !(c.clean && c.hide.some(q => h.x > q.x && h.x < q.x + q.w && h.y > q.y && h.y < q.y + q.h))) } : s; };   // no links to balloons that were cut off
-  const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, 160)); } return imgIdx.get(key); };
-  const loadMark = async gray => { const key = `mark:${gray}:${cfg.watermark}`; if (!imgIdx.has(key)) { const im = await pdfLoadImage(cfg.watermark, 1600, null, gray); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
+  const loadThumb = async url => { const key = 'thumb:' + url; if (!imgIdx.has(key)) { imgIdx.set(key, images.length); images.push(await pdfLoadImage(url, ZQ.th[0], null, false, { q: ZQ.th[1] })); } return imgIdx.get(key); };
+  const loadMark = async gray => { const key = `mark:${gray}:${cfg.watermark}`; if (!imgIdx.has(key)) { const im = await pdfLoadImage(cfg.watermark, ZQ.wm, null, gray, { q: ZQ.pic[1] }); imgIdx.set(key, images.length); images.push(im); } return imgIdx.get(key); };
   const bandR = (pg, D = PDF_DESIGN) => {   // coloured band with the product name
     const b = D.band, y = pg.h - b.y - b.h / 2 - b.size * 0.375, x = b.x + 16, R = b.x + b.w - 6; if (!b.on) return;
     pg.rect(b.x, pg.h - b.y - b.h, b.w, b.h, C(b.bg));
@@ -1640,6 +1648,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
     const at = pages.length, op = InteractivePdf.orderPages(IA, { PdfPage, textW: pdfTextW, rgb: C, product, edition }), toc = rows.find(r => r.kind === 'toc');
     pages.push(...op); form = { scripts: InteractivePdf.scripts(IA, { parts, first: at, last: at + op.length - 1, back: toc ? toc.page - 1 : 0 }) };
   }
+  if (ZL !== 'normal') { progress('Packing the pages…'); for (const pg of pages) pg.z = await pdfDeflate(new TextEncoder().encode(pg.ops.join('\n'))); }
   progress('Writing the PDF file…');
   return pdfBuild(pages, images, `${product} spare parts list - edition ${edition}`, form);
 }
@@ -1666,6 +1675,7 @@ async function createCatalogPdf(machineId, override) {
     plan.photos = override && 'photos' in override ? !!override.photos : plan.cfg.photos !== false;
     plan.colored = plan.interactive && (override && 'colored' in override ? !!override.colored : plan.cfg.colored !== false);
     plan.order = plan.interactive && (override && 'order' in override ? !!override.order : plan.cfg.order !== false);
+    plan.compress = override?.compress || plan.cfg.compress || 'normal';
     if (override?.plan) plan.rows = override.plan.rows.map(r => ({ ...r }));
     const edition = edition0 || plan.cfg.edition || today.slice(0, 7);
     if (!plan.rows.some(r => r.on)) throw new Error('No pages selected');
@@ -1772,8 +1782,8 @@ async function adminCatalogPdf(head) {
   const turnOf = r => catalogGroup(rows, r).find(x => x.rot)?.rot || 0;
   const textOf = r => isCov(r) ? (plan.cfg[r.kind] && plan.cfg.text?.[r.kind]) || null : r.image && r.text?.length ? r.text : null;
   const strip = () => rows.map(r => ({ r, ...r })).map(({ r, key, on, rot, image, title, ref, land, pics }) => ({ key, on, ...(rot ? { rot } : {}), ...(image ? { image } : {}), ...(textOf(r) ? { text: textOf(r) } : {}), ...(key.startsWith('page:') ? { title, ref, land } : {}), ...(pics?.length ? { pics } : {}) }));
-  const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, order: !!plan.cfg.interactive && plan.cfg.order !== false, revisions: !!plan.cfg.revisions, photos: plan.cfg.photos !== false };
-  const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, order: opts.order, revisions: opts.revisions, photos: opts.photos });
+  const opts = { edition: () => edition, interactive: !!plan.cfg.interactive, colored: !!plan.cfg.interactive && plan.cfg.colored !== false, order: !!plan.cfg.interactive && plan.cfg.order !== false, revisions: !!plan.cfg.revisions, photos: plan.cfg.photos !== false, compress: plan.cfg.compress || 'normal' };
+  const settings = () => ({ edition, pageStyle: PDF_STYLE, interactive: opts.interactive, colored: opts.colored, order: opts.order, compress: opts.compress, revisions: opts.revisions, photos: opts.photos });
   const status = t => { if ($('#cpstat')) $('#cpstat').textContent = t; };
   // every change is stored by itself, one save after the other
   const saveNow = () => {
@@ -1837,7 +1847,7 @@ async function adminCatalogPdf(head) {
     <div class="toolbar"><button class="btn sm" data-cp="all">Tick all</button><button class="btn sm" data-cp="none">Untick all</button><button class="btn sm" data-cp="reset" title="Back to the order of the product structure">↺ Reset to structure</button>
       <label class="small">Interior pages <select id="cpstyle"><option value="landscape" ${PDF_STYLE === 'landscape' ? 'selected' : ''}>Landscape — structure | drawing | parts list</option><option value="portrait" ${PDF_STYLE === 'portrait' ? 'selected' : ''}>Portrait — drawing page + parts list page</option></select></label>
       <label class="small">Edition <input id="cped" value="${esc(edition)}" placeholder="${new Date().toISOString().slice(0, 7)}" style="width:90px"></label><span style="flex:1"></span>
-      <span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${opts.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${opts.colored ? 'checked' : ''}> <b>Colored bubbles</b></label><label id="cpordl" title="Tick boxes beside the parts and order list pages at the end (only with Interactive). Set them up on the page Interactive PDF."><input type="checkbox" id="cpord" ${opts.order ? 'checked' : ''}> <b>Order list</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF. Off by default."><input type="checkbox" id="cprev" ${opts.revisions ? 'checked' : ''}> Revisions</label><label id="cpphol" title="Ticked: small part photos in the parts list. Unticked: parts list without photos. Pictures you placed on pages yourself always stay."><input type="checkbox" id="cppho" ${opts.photos ? 'checked' : ''}> Photo column</label></span></span></div>
+      <span class="cpopts"><span class="cprow"><label title="Ticked: bobbles, part numbers, “p. N”, the structure and the contents can be clicked in the PDF (on screen). Unticked: plain PDF for printing."><input type="checkbox" id="cpint" ${opts.interactive ? 'checked' : ''}> Interactive</label><span class="cparrow">›</span><label id="cpcoll" title="Bobbles in colour, like in the portal: yellow = part, green = sub-assembly (only with Interactive)"><input type="checkbox" id="cpcol" ${opts.colored ? 'checked' : ''}> <b>Colored bubbles</b></label><label id="cpordl" title="Tick boxes beside the parts and order list pages at the end (only with Interactive). Set them up on the page Interactive PDF."><input type="checkbox" id="cpord" ${opts.order ? 'checked' : ''}> <b>Order list</b></label></span><span class="cprow"><label title="Show the revision numbers in the PDF. Off by default."><input type="checkbox" id="cprev" ${opts.revisions ? 'checked' : ''}> Revisions</label><label id="cpphol" title="Ticked: small part photos in the parts list. Unticked: parts list without photos. Pictures you placed on pages yourself always stay."><input type="checkbox" id="cppho" ${opts.photos ? 'checked' : ''}> Photo column</label><label class="small" title="Normal: as always. High: smaller pictures and packed pages (recommended for e-mail). Total: also the drawings in black and white, the smallest file — shaded drawings lose their grey."> Compression <select id="cpzip">${[['normal', 'Normal'], ['high', 'High'], ['total', 'Total']].map(([v, l]) => `<option value="${v}" ${opts.compress === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></span></span></div>
     <p class="muted small">Tick the pages to print. Click a small picture to open the page, turn it or put pictures on it. Drag ⠿ to change the order. Everything is saved automatically.</p>
     <div id="cpwrap" style="max-height:66vh;overflow:auto"><table class="cplist"><thead><tr><th>Print</th><th class="num">PDF page</th><th></th><th>Page</th><th>Name</th><th>Part no.</th><th>Rev.</th><th></th></tr></thead><tbody id="cptb"></tbody></table></div></div>`;
   render();
@@ -1848,6 +1858,7 @@ async function adminCatalogPdf(head) {
   $('#cpint').onchange = e => { opts.interactive = opts.colored = opts.order = $('#cpcol').checked = $('#cpord').checked = e.target.checked; syncCol(); changed(); };
   $('#cpcol').onchange = e => { opts.colored = e.target.checked; changed(); };
   $('#cpord').onchange = e => { opts.order = e.target.checked; changed(); };
+  $('#cpzip').onchange = e => { opts.compress = e.target.value; changed(); };
   $('#cprev').onchange = e => { opts.revisions = e.target.checked; changed(); };
   $('#cppho').onchange = e => { opts.photos = e.target.checked; changed(); }; syncCol();
 
