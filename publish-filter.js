@@ -28,7 +28,7 @@ function cleanOptions(db, o = {}) {
 
 function filterDb(src, opts) {
   const o = cleanOptions(src, opts), db = structuredClone(src), skip = new Set(o.skip);
-  delete db.trash; delete db.importLog;                                   // deleted things and file names never go online
+  delete db.trash; delete db.importLog; delete db.bomHistory;                                   // deleted things and file names never go online
   db.machines = db.machines.filter(m => !skip.has(m.id));
   if (skip.size) {
     const keep = new Set(db.machines.flatMap(m => [m.overviewId, ...machineAssemblyIds(src, m)]));

@@ -76,7 +76,7 @@
 
     // part numbers that do not exist yet are created (description from the file, price 0, marked new)
     // a different description in the file updates the part (descriptions live on the part, used in every BOM)
-    const createdParts = [], descChanged = [];
+    const createdParts = [], descChanged = [], descBefore = new Map(lines.filter(l => db.parts[l.partNo]).map(l => [l.partNo, db.parts[l.partNo].description ?? '']));
     for (const l of lines) {
       const pt = db.parts[l.partNo];
       if (pt && l.descriptionDA) pt.descriptionDA = l.descriptionDA;   // Danish text is kept apart — it never replaces the English one
@@ -91,6 +91,11 @@
     }
     const items = lines.map(l => ({ pos: l.pos, partNo: l.partNo, rev: l.rev, qty: l.qty }));
     const now = new Date().toISOString();
+    if (existing) {   // the version before this change can be brought back (BOM editor › Previous version); the last 10 are kept
+      const h = (db.bomHistory ??= {})[id] ??= [], pns = new Set([...existing.items.map(i => i.partNo), ...lines.map(l => l.partNo)]);
+      h.push({ at: now, by: String(user).slice(0, 80), title: existing.title, items: JSON.parse(JSON.stringify(existing.items)), desc: Object.fromEntries([...pns].filter(p => db.parts[p] && !createdParts.includes(p)).map(p => [p, descBefore.get(p) ?? db.parts[p].description ?? ''])), hotspots: (existing.sheets || []).map(s => JSON.parse(JSON.stringify(s.hotspots || []))) });
+      if (h.length > 10) h.splice(0, h.length - 10);
+    }
     let a = existing;
     if (existing) { existing.items = items; existing.importedAt = now; }
     else {
@@ -234,14 +239,28 @@
   /* ---- BOM editor: replace the parts list of one drawing (lines edited in the table) ---- */
   function saveBom(db, id, b, helpers) {
     const a = db.assemblies.find(x => x.id === id); if (!a) throw err(404, 'Unknown drawing');
-    if (b.title !== undefined) { const t = String(b.title).trim().slice(0, 120); if (t) a.title = t; }
     const top = db.machines.some(m => m.overviewId === a.id);
-    const r = importBom(db, { number: a.number, rev: a.rev, top, mode: 'overwrite', lines: b.items, file: '(edited in BOM editor)', source: 'editor' }, helpers);
+    const r = importBom(db, { number: a.number, rev: a.rev, top, mode: 'overwrite', lines: b.items, file: b.file ? `${String(b.file).slice(0, 120)} (BOM editor)` : '(edited in BOM editor)', source: b.file ? '' : 'editor' }, helpers);
+    if (b.title !== undefined) { const t = String(b.title).trim().slice(0, 120); if (t) a.title = t; }   // after the import: the saved older version keeps the old title
     const keep = new Set(a.items.map(i => String(i.pos)));
     for (const s of a.sheets || []) s.hotspots = (s.hotspots || []).filter(h => keep.has(String(h.pos)));   // balloons of removed lines go away
     return r;
   }
 
-  const api = { importBom, cleanLayout, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, addMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
+  /* back to the version before the last save or import of this BOM (lines, descriptions of its parts, balloons) */
+  function undoBom(db, id, { linkAssemblies, user = '' }) {
+    const a = db.assemblies.find(x => x.id === id); if (!a) throw err(404, 'Unknown drawing');
+    const h = db.bomHistory?.[id]; if (!h?.length) throw err(404, 'There is no earlier version of this BOM');
+    const s = h.pop(); if (!h.length) delete db.bomHistory[id];
+    a.items = s.items; if (s.title) a.title = s.title;
+    for (const [pn, d] of Object.entries(s.desc || {})) if (db.parts[pn]) db.parts[pn].description = d;
+    (a.sheets || []).forEach((sh, k) => { if (Array.isArray(s.hotspots?.[k])) sh.hotspots = s.hotspots[k]; });
+    linkAssemblies(db.assemblies);
+    logRev(db, 'restored', a, `parts list back to the version before the save by ${s.by || '?'} · ${a.items.length} lines`, user);
+    return { lines: a.items.length, at: s.at, left: h.length };
+  }
+  const history = (db, id) => (db.bomHistory?.[id] || []).map(s => ({ at: s.at, by: s.by, lines: s.items.length })).reverse();
+
+  const api = { undoBom, history, importBom, cleanLayout, machineAssemblyIds, mergeBase, linkAll, setTop, editMachine, addMachine, saveBom, padRev, logRev, ensureKeys, changeRev };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BomImport = api;
 })(typeof window !== 'undefined' ? window : globalThis);

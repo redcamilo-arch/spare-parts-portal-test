@@ -37,6 +37,8 @@ const TOOLS = [
     ['suppress', '☒ Suppress area', 'Rectangle that hides a part of the page', '#dssup'],
     ['addtext', 'T Add text', 'Own text boxes with data codes like {page}', '#dstxt'],
     ['dwgsize', 'Drawing size in pixels', 'Width and height on the drawing: red = the longer side, blue = the shorter', '.dsmeas'],
+    ['bomfile', '⬆ Load BOM from file (BOM editor)', 'Fills the BOM shown from a CSV or Excel file', '#bfile'],
+    ['bomundo', '↶ Previous version (BOM editor)', 'Brings back the BOM as it was before the last save', '#bundo'],
     ['watermark', 'Watermark', 'Picture behind the drawing; hiding the tool does not stop the printing', '#dswm'],
     ['errcheck', '⚠ Show errors', 'Warnings with an arrow in Catalog Designer; the rules are on the page Error check', '#dserr'],
     ['treelines', 'Tick boxes on the structure lines', 'The boxes on the page; the list in the panel stays', '.dsline'],

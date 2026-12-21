@@ -2405,6 +2405,8 @@ async function adminBomEditor(head) {
   };
   $('#view').innerHTML = `<div class="card">${head}
     <div class="toolbar">${asmPicker(drawings, sel, 'bsel')}<span class="grow"></span>
+      <button type="button" class="btn" id="bfile" title="Fill this BOM from a CSV or Excel file (columns ITEM, QTY, PART NUMBER, REV, DESCRIPTION). Only this BOM is changed, and only after Save BOM.">⬆ Load from file…</button><input type="file" id="bfin" accept=".csv,.xlsx,.txt" hidden>
+      <button type="button" class="btn" id="bundo" disabled title="No earlier version yet">↶ Previous version</button>
       <a class="btn" href="#/catalog/${esc(a.id)}">Open in catalogue</a><button type="button" class="btn bad" id="bdelete">🗑 Delete this BOM…</button></div>
     <div class="row" style="margin:8px 0"><label>Title <input id="btitle" value="${esc(a.title)}" style="width:420px" maxlength="120"></label>
       <span class="muted small">${esc(a.number)} rev <b>${esc(a.rev)}</b>${isTop ? ' · <span class="badge b-info">TOP LEVEL</span>' : ''} · <span id="bcount"></span></span></div>
@@ -2428,11 +2430,39 @@ async function adminBomEditor(head) {
     render(); };
   $('#badd').onclick = () => { const next = Math.max(0, ...rows.map(r => +r.pos || 0)) + 1; rows.push({ pos: String(next), qty: 1, partNo: '', rev: '', description: '' }); render(); $('#bomrows tr:last-child [data-f="partNo"]').focus(); };
   $('#bdiscard').onclick = () => { if (confirm('Discard all unsaved changes?')) adminBomEditor(head); };
+  // ---- load the lines from a file: they replace what is shown (nothing is saved before Save BOM) ----
+  let fromFile = '';
+  $('#bfile').onclick = () => $('#bfin').click();
+  $('#bfin').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const nm = parseBomName(f.name);
+      if (nm && (nm.number !== a.number || nm.rev !== a.rev) && !confirm(`The file name says ${nm.number} rev ${nm.rev}, but the BOM shown is ${a.number} rev ${a.rev}.\n\nLoad its lines into ${a.number} rev ${a.rev} anyway?`)) return;
+      const r = await readBomFile(f); let lines = r.lines;
+      if (lines.some(l => l.parent)) { const own = lines.filter(l => l.parent === a.number); if (own.length) lines = own; }   // a file with several levels: only the lines of this BOM
+      if (!lines.length) return toast('The file has no BOM lines');
+      if (r.errors.length) toast(r.errors[0]);
+      rows = lines.map(l => ({ pos: String(l.pos), qty: l.qty, partNo: l.partNo, rev: l.rev || '', description: l.description || l.descriptionDA || partMap.get(l.partNo)?.description || '' }));
+      fromFile = f.name; render();
+      const changed = rows.filter(x => { const p = partMap.get(x.partNo); return p && x.description.trim() && x.description.trim() !== String(p.description || '').trim(); }).length;
+      toast(`${rows.length} lines loaded from ${f.name}${changed ? ` · ${changed} new descriptions` : ''} — check them and press Save BOM`);
+    } catch (er) { toast(er.message); }
+  };
+  // ---- back to the version before the last save ----
+  api(`/api/admin/assemblies/${a.id}/bom-history`).then(h => {
+    const b = $('#bundo'); if (!b || !h.length) return; const last = h[0], when = new Date(last.at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
+    b.disabled = false; b.title = `Back to the BOM as it was before the save of ${when}${last.by ? ' by ' + last.by : ''} · ${h.length} earlier version${h.length > 1 ? 's' : ''} kept`;
+    b.onclick = () => modal(`<form><h3>Go back to the previous version?</h3>
+      <p class="small">BOM <b>${esc(a.number)} rev ${esc(a.rev)}</b> goes back to how it was <b>before ${esc(when)}</b>${last.by ? ` (saved by ${esc(last.by)})` : ''}: ${last.lines} lines, their descriptions and the balloons.</p>
+      <p class="small muted">What is shown now is replaced. ${JSON.stringify(rows) !== original ? '<b>Your unsaved changes are lost.</b> ' : ''}Going back is written to the Revision log.</p>
+      <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Yes, go back</button></div></form>`,
+      async () => { const r = await api(`/api/admin/assemblies/${a.id}/bom-undo`, { body: {} }); CATALOG = await api('/api/catalog'); toast(`Back to the earlier version — ${r.lines} lines`); adminBomEditor(head); });
+  }).catch(() => {});
   $('#bsave').onclick = async () => {
     const bad = rows.find(r => !r.partNo.trim() || !Number.isFinite(+String(r.qty).replace(',', '.')) || String(r.qty).trim() === '');
     if (bad) return toast(`Line ${bad.pos}: part number and a numeric quantity are required`);
     const dup = rows.map(r => r.pos).find((p, k, all) => all.indexOf(p) !== k); if (dup && !confirm(`Position ${dup} is used more than once. Save anyway?`)) return;
-    try { const r = await api(`/api/admin/assemblies/${a.id}/bom`, { body: { title: $('#btitle').value, items: rows.map(r => ({ ...r, qty: String(r.qty).replace(',', '.') })) } });
+    try { const r = await api(`/api/admin/assemblies/${a.id}/bom`, { body: { title: $('#btitle').value, ...(fromFile ? { file: fromFile } : {}), items: rows.map(r => ({ ...r, qty: String(r.qty).replace(',', '.') })) } });
       CATALOG = await api('/api/catalog'); toast(`Saved — ${r.lines} lines${r.createdParts.length ? `, ${r.createdParts.length} new parts` : ''}${r.descChanged.length ? `, ${r.descChanged.length} descriptions updated` : ''}`); adminBomEditor(head);
     } catch (er) { toast(er.message); } };
   $('#bdelete').onclick = () => modal(`<form><h3>Delete BOM ${esc(a.number)} rev ${esc(a.rev)}?</h3>
