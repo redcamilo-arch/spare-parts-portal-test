@@ -171,7 +171,8 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
   const mine = CATALOG.filter(m => m.overviewId && (m.overviewId === a.id || (m.assemblyIds || []).includes(a.id)));
   if (!has('admin.drawings') && mine.length && mine.every(m => m.locked)) { const D = ForsideDesign.get(SETTINGS?.forside); $('#view').innerHTML = `<div class="card plockpage"><h2>🔒 ${esc(mine[0].name)}</h2><p class="muted">${esc(D.locked.note || 'This product is locked.')}</p><a class="btn" href="#/catalog">‹ All products</a></div>`; return; }
-  const tree = (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
+  const set = PkNav.context(a.id);   // opened through a PDF key (PDF configurator): show the structure of the chosen version
+  const tree = set ? `<div class="ptree">${buildTree(set.m, asmId)}</div>` : (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = has('order.create');
   const sheets = a.sheets || [];
@@ -183,7 +184,7 @@ async function viewCatalog(asmId, pos, sheetIdx) {
     <aside class="tree"><h4>Structure</h4>${tree}</aside>
     <div class="gutter" data-g="tree" title="Drag to resize · double-click to reset"></div>
     <section class="right">
-      <div class="crumb"><span class="muted">${esc(m?.name)} › ${parents}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>${a.key ? `<span class="keytag" title="Permanent key of this data file — it never changes, also not when the revision is renamed">⌗ ${esc(a.key)}</span>` : ''}
+      <div class="crumb"><span class="muted">${set ? set.crumb : `${esc(m?.name)} › ${parents}`}</span><h2>${esc(a.title)}</h2><span class="muted">(${a.number})</span><span class="revtag ${a.linked ? '' : 'nl'}" title="Drawing revision">Rev ${esc(a.rev ?? '—')}</span>${a.key ? `<span class="keytag" title="Permanent key of this data file — it never changes, also not when the revision is renamed">⌗ ${esc(a.key)}</span>` : ''}
         ${(a.otherRevs || []).map(o => `<a class="revtag other" href="#/catalog/${o.id}" title="${o.linked ? 'Linked in a parts list' : 'Not linked to any parts list'}">rev ${esc(o.rev)}${o.linked ? '' : ' ⛓︎̸'}</a>`).join('')}
         ${sheets.length > 1 ? `<span class="sheets">${sheets.map((s, i) => `<a href="#/catalog/${a.id}?sheet=${i}" class="${i === sheetIdx ? 'active' : ''}">Sheet ${i + 1}</a>`).join('')}</span>` : ''}
         <span style="flex:1"></span>${(a.pages || []).length ? `<span class="muted small">Parts book p. ${a.pages.join(', ')}</span>` : ''}<button class="btn sm noprint" data-act="print">🖨 Print</button></div>
@@ -1133,7 +1134,7 @@ document.addEventListener('click', e => {
   if (b) {
     const a = b.dataset.act;
     if (a === 'add') { e.preventDefault(); addToCart(b.dataset.pn); }
-    if (a === 'mkpdf') { e.preventDefault(); createCatalogPdf(b.dataset.m); }
+    if (a === 'mkpdf') { e.preventDefault(); if (SETTINGS?.pdfKeys?.[b.dataset.m]) createKeyPdf(b.dataset.m); else createCatalogPdf(b.dataset.m); }
     if (a === 'part') { e.preventDefault(); showPart(b.dataset.pn); }
     if (a === 'picup') { e.preventDefault(); e.stopPropagation(); b.classList.remove('dblhint'); void b.offsetWidth; b.classList.add('dblhint'); }   // single click does nothing: upload needs a double-click
     if (a === 'picdel' && confirm('Remove this picture?')) { const pn = b.dataset.pn; api(`/api/admin/parts/${encodeURIComponent(pn)}/image`, { body: { image: null } }).then(() => { toast('Picture removed'); route(); showPart(pn); }).catch(er => toast(er.message)); }
@@ -1640,14 +1641,16 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
       const pg = pages[at + q.p]; if (!pg) continue; const k = await loadImg(q.image), w = q.w * pg.w, h = w / q.ar;
       pg.image(k, images[k], { x: q.x * pg.w, y: pg.h - q.y * pg.h - h, w, h }, { 90: 'cw', 180: 'half', 270: 'ccw' }[q.rot] || null, false, q.text); pg.d.at(-1).placed = true;
     }
+    if (plan.stamp) plan.stamp(plan, r, pages.slice(at));   // only PDF keys: which version this page belongs to
     const turn = grp.find(x => x.rot)?.rot || 0; for (const pg of pages.slice(at)) pg.rot = turn;
     n++;
   }
   if (only) return { pages, images };
   let form = null;
   if (ORD) {   // the order list pages at the end
+    const backPage = plan.orderBeforeBack && rows.at(-1)?.kind === 'back' ? pages.pop() : null;   // PDF keys: the back cover stays the last page
     const at = pages.length, op = InteractivePdf.orderPages(IA, { PdfPage, textW: pdfTextW, rgb: C, product, edition }), toc = rows.find(r => r.kind === 'toc');
-    pages.push(...op); form = { scripts: InteractivePdf.scripts(IA, { parts, first: at, last: at + op.length - 1, back: toc ? toc.page - 1 : 0 }) };
+    pages.push(...op, ...(backPage ? [backPage] : [])); form = { scripts: InteractivePdf.scripts(IA, { parts, first: at, last: at + op.length - 1, back: toc ? toc.page - 1 : 0 }) };
   }
   if (ZL !== 'normal') { progress('Packing the pages…'); for (const pg of pages) pg.z = await pdfDeflate(new TextEncoder().encode(pg.ops.join('\n'))); }
   progress('Writing the PDF file…');
@@ -2270,13 +2273,13 @@ function forsideCards(list, cfg, asCustomer = !has('admin.drawings')) {   // the
   const D = ForsideDesign.get(cfg);
   return list.map(m => { const shut = m.locked && asCustomer, tag = shut ? 'div' : 'a';
     return `<${tag} class="pcard${m.hidden ? ' phidden' : ''}${m.locked ? ' plocked' : ''}" ${shut ? `title="${esc(D.locked.note || D.locked.label)}"` : `href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}"`}>
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${!shut && has('catalog.makepdf') ? Object.values(SETTINGS?.pdfKeys || {}).filter(x => x.products?.includes(m.id) && x.roots?.length).map((x, n) => `<span class="pkeytab" style="top:${6 + n * 20}px" data-pkey="${esc(x.id)}" title="Create the catalogue PDF ${esc(x.name)} (key ${esc(x.key)})">📄 ${esc(x.key)}</span>`).join('') : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${!shut && has('catalog.makepdf') ? Object.values(SETTINGS?.pdfKeys || {}).filter(x => (x.products?.includes(m.id) || x.id === m.id) && x.roots?.length).map((x, n) => `<span class="pkeytab" style="top:${6 + n * 20}px" data-pkey="${esc(x.id)}" title="Create the catalogue PDF ${esc(x.name)} (key ${esc(x.key)})">📄 ${esc(x.key)}</span>`).join('') : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
       <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden && D.hidden.show && D.hidden.label ? ` <span class="badge b-warn">${esc(D.hidden.label)}</span>` : ''}${m.locked && D.locked.label ? ` <span class="badge b-gray plockb">${esc(D.locked.label)}</span>` : ''}
         ${m.description && D.showText ? `<p>${esc(m.description)}</p>` : ''}${m.locked && D.locked.note ? `<div class="pnote">${esc(D.locked.note)}</div>` : ''}</div></${tag}>`; }).join('');
 }
 const forsideAttrs = cfg => { const D = ForsideDesign.get(cfg); return `class="forside${D.shadow ? '' : ' noshadow'}" style="${ForsideDesign.vars(cfg)}"`; };
 async function viewForside() {
-  const list = productsSorted(has('admin.drawings'));
+  const list = PkNav.withCards(productsSorted(has('admin.drawings')));
   $('#view').innerHTML = `<div ${forsideAttrs(SETTINGS?.forside)}>
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
       ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
@@ -2297,7 +2300,7 @@ async function openPdf(m) {   // the original parts book is on the maker's websi
 
 /* a product without imported drawings: photo, name and its PDF — nothing below */
 async function viewProduct(id) {
-  const m = CATALOG.find(x => x.id === id); if (!m) { location.hash = '#/catalog'; return; }
+  const m = CATALOG.find(x => x.id === id); if (!m && SETTINGS?.pdfKeys?.[id]) return PkNav.view(id); if (!m) { location.hash = '#/catalog'; return; }
   if (m.overviewId) { location.hash = '#/catalog/' + m.overviewId; return; }
   $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a></div>
     <div class="card prodone"><div class="pphoto big">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}</div>

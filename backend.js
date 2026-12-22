@@ -86,7 +86,8 @@ window.STATIC_SITE = true;
     for (const a of missing) { const k = baseKey.get(a.id); if (k && !used.has(k)) { a.key = k; used.add(k); } }
     window.BomImport.linkAll(db.assemblies);
     const roles = window.Rights.ensureRoles(db);
-    if ((missing.length || merged || roles || adopted || old) && saved) { await persist(); localStorage.removeItem(DB_KEY); }
+    let first = false; try { first = PdfKeys.firstKey(db); } catch (e) { console.warn(e); }
+    if ((missing.length || merged || roles || adopted || old || first) && saved) { await persist(); localStorage.removeItem(DB_KEY); }
   }
   /* ---------- this browser's storage ---------- */
   let STATE = {};

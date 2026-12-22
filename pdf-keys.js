@@ -16,13 +16,25 @@
       id: kid, key, name: s(b.name, 80) || key, title: s(b.title, 120), edition: s(b.edition, 60),
       roots: (Array.isArray(b.roots) ? b.roots : []).map(r => ({ asm: id(r?.asm), label: s(r?.label, 80), group: s(r?.group, 80) })).filter(r => r.asm).slice(0, 20),
       products: [...new Set((Array.isArray(b.products) ? b.products : []).map(id).filter(Boolean))].slice(0, 30),
+      card: b.card !== false, place: b.place === 'end' ? 'end' : id(b.place),   // own card on the Forside: '' = first, 'end' = last, or after this product
+      shared: b.shared === 'once' ? 'once' : 'repeat',   // parts lists used by several top levels: complete in every version, or printed once
       coverFrom: id(b.coverFrom), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape',
       interactive: !!b.interactive, photos: b.photos !== false, revisions: !!b.revisions, compress: ['high', 'total'].includes(b.compress) ? b.compress : 'normal',
-      layout: Array.isArray(b.layout) ? b.layout.filter(x => x && typeof x.key === 'string' && x.key.length < 90).slice(0, 3000).map(x => ({ key: x.key, on: !!x.on })) : null,
+      layout: Array.isArray(b.layout) ? b.layout.filter(x => x && typeof x.key === 'string' && x.key.length < 200).slice(0, 3000).map(x => ({ key: x.key, on: !!x.on })) : null,
       savedAt: new Date().toISOString(), savedBy: s(b.savedBy, 80),
     };
   }
-  return { clean };
+  /* the first combined catalogue, "SG all" (SG, then SGS): made once, as soon as this browser's data has both top levels.
+     Deleted or changed in the PDF configurator, it stays that way. */
+  function firstKey(db) {
+    if (db.settings.sgAllMade) return false;
+    const top = no => { const l = db.assemblies.filter(a => a.number === no && !a.deleted); return l.find(a => db.machines.some(m => m.overviewId === a.id)) || l.sort((a, b) => String(b.rev).localeCompare(String(a.rev), 'en', { numeric: true }))[0]; };
+    const sg = top('1010032931'), sgs = top('1010032926'); if (!sg || !sgs) return false;
+    const keys = db.settings.pdfKeys ??= {}, m = db.machines.find(x => x.overviewId === sg.id) || db.machines.find(x => x.overviewId === sgs.id); db.settings.sgAllMade = true;
+    if (!Object.values(keys).some(k => k.key.toLowerCase() === 'sg-all')) keys.KSGall = clean({ id: 'KSGall', key: 'SG-ALL', name: 'SG all', title: 'SG all', roots: [{ asm: sg.id, label: 'SG' }, { asm: sgs.id, label: 'SGS' }], coverFrom: m?.id, interactive: true }, keys);
+    return true;
+  }
+  return { clean, firstKey };
 });
 
 if (typeof window !== 'undefined') {
@@ -33,10 +45,21 @@ if (typeof window !== 'undefined') {
     PDF_OWN = new Map(Object.entries(cfg.designs || {}).map(([i, d]) => [i, CatalogDesign.merge(PDF_DESIGN, d)]));
     const get = async i => { if (!asm.has(i)) asm.set(i, await api('/api/assemblies/' + i).catch(() => null)); return asm.get(i); };
     rows.push({ key: 'cover', kind: 'cover', title: 'Cover (front page)' }, { key: 'toc', kind: 'toc', title: 'Contents' });
-    const walk = async (i, depth, part) => {
+    /* "repeat": every top level is a complete part of its own. Its drawings get the id "<drawing>~<top level>", so links,
+       page numbers, structure and contents stay inside that part; the pictures are stored only once in the file. */
+    const repeat = cfg.shared !== 'once', top = n => cfg.roots[n].asm, raw = key => key.replace(/~\w+/, '');
+    const copy = (a, i, own) => {
+      const c = x => `${x}~${own}`, d = PDF_OWN.get(i) || PDF_DESIGN;
+      asm.set(c(i), { ...a, items: a.items.map(x => x.subAssembly ? { ...x, subAssembly: { ...x.subAssembly, id: c(x.subAssembly.id) } } : x) });
+      if (PDF_OWN.has(i) || d.tree.hide.length) PDF_OWN.set(c(i), { ...d, tree: { ...d.tree, hide: d.tree.hide.map(c) } });
+      return c(i);
+    };
+    const walk = async (i0, depth, part) => {
+      const i = repeat ? `${i0}~${top(part)}` : i0;
       if (seen.has(i)) return; seen.add(i);
-      const a = await get(i); if (!a) return;
-      const base = { id: i, depth, part, title: a.title, number: a.number, rev: a.rev };
+      const a = await get(i0); if (!a) return;
+      if (repeat) copy(a, i0, top(part));
+      const lab = !depth && cfg.roots[part].label, base = { id: i, depth, part, title: lab ? `${lab} – ${a.title}` : a.title, number: a.number, rev: a.rev };
       (a.sheets || []).forEach((sh, k) => rows.push({ ...base, key: `dwg:${i}:${k}`, kind: 'dwg', sheet: k }));
       rows.push({ ...base, key: `bom:${i}`, kind: 'bom', lines: a.items.length });
       for (const k of [...new Set(a.items.filter(x => x.subAssembly).map(x => x.subAssembly.id))]) await walk(k, depth + 1, part);
@@ -46,17 +69,33 @@ if (typeof window !== 'undefined') {
     rows.push({ key: 'back', kind: 'back', title: 'Back cover' });
     let out = rows.map(r => ({ ...r, on: true }));
     if (cfg.layout && !ignoreSaved) {   // saved order and ticks; pages that are new since then come right after the page before them
-      const byKey = new Map(rows.map(r => [r.key, r]));
-      out = cfg.layout.filter(x => byKey.has(x.key)).map(x => ({ ...byKey.get(x.key), on: x.on }));
+      const byKey = new Map(rows.map(r => [r.key, r])), used = new Set(), ticked = new Map(cfg.layout.map(x => [raw(x.key), x.on]));
+      out = [];   // a page saved with the other setting of "shared" is found by its drawing
+      for (const x of cfg.layout) { const r = byKey.has(x.key) ? byKey.get(x.key) : rows.find(q => !used.has(q.key) && raw(q.key) === raw(x.key)); if (r && !used.has(r.key)) { used.add(r.key); out.push({ ...r, on: x.on }); } }
       rows.forEach((r, i) => {
         if (out.some(o => o.key === r.key)) return;
         const prev = rows.slice(0, i).reverse().find(p => out.some(o => o.key === p.key));
-        out.splice(prev ? out.findIndex(o => o.key === prev.key) + 1 : 0, 0, { ...r, on: true, isNew: true });
+        out.splice(prev ? out.findIndex(o => o.key === prev.key) + 1 : 0, 0, { ...r, on: ticked.get(raw(r.key)) ?? true, isNew: !ticked.has(raw(r.key)) });
       });
+    }
+    if (repeat) {   // one version after the other, in the order of step 1; inside a version the saved order counts
+      const pos = new Map(order.map(([, n], i) => [n, i])), a = out.findIndex(r => r.part !== undefined);
+      out = out.map((r, i) => [r.part !== undefined ? pos.get(r.part) : i < a ? -1 : 1e9, i, r]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(x => x[2]);
     }
     for (const r of out) if ((r.kind === 'cover' || r.kind === 'back') && !cfg[r.kind]) r.on = false;   // no picture
     const name = cfg.title || cfg.name;
-    return { m: { id: cfg.id, name, model: name, overview: { title: name } }, cfg, asm, rows: out };
+    /* bottom left on every page: the version it belongs to, and the way back to the contents */
+    const stamp = (plan, r, pgs) => {
+      if (r.part === undefined) return;
+      const root = cfg.roots[r.part], text = root.label || root.group || (asm.get(root.asm)?.title ?? ''), toc = plan.rows.find(x => x.kind === 'toc' && x.on), n = order.findIndex(x => x[1] === r.part);
+      const bg = CatalogDesign.rgb(['#1f3a5f', '#2f6b3f', '#7a4b12', '#5b3a7a'][n % 4]), back = toc?.page && plan.interactive && InteractivePdf.clean(cfg.interactivePdf).links.contents;
+      for (const pg of pgs) {
+        const w = Math.min(230, pdfTextW(text, 8, true) + 14), x = 20, y = 8;
+        pg.rect(x, y, w, 14, bg); pg.text(x + 7, y + 4.4, text, { size: 8, bold: true, color: '1 1 1', maxW: w - 12 });
+        if (back) { pg.text(x + w + 10, y + 4.4, '« Contents', { size: 8, bold: true, color: bg }); pg.link(x + w + 6, y - 1, x + w + 62, y + 15, toc.page - 1); }
+      }
+    };
+    return { m: { id: cfg.id, name, model: name, overview: { title: name } }, cfg, asm, rows: out, orderBeforeBack: true, ...(repeat && cfg.roots.length > 1 ? { stamp } : {}) };
   };
 
   window.createKeyPdf = async function (kid, { print = false, plan = null } = {}) {
@@ -66,11 +105,46 @@ if (typeof window !== 'undefined') {
     } catch (er) { toast(er.message); }
   };
 
+  /* ---- the way through the portal: Forside card of the key → page to choose the version → its top level ---- */
+  const KEYS = () => Object.values(SETTINGS?.pdfKeys || {}), titleOf = k => k.title || k.name;
+  const nodes = () => new Map(CATALOG.flatMap(m => [...(m.assemblies || []), ...(m.overview ? [{ ...m.overview, linked: true }] : [])]).map(x => [x.id, x]));
+  window.PkNav = {
+    withCards(list) {
+      sessionStorage.removeItem('pkSet'); const out = list.slice(), first = [];
+      for (const k of KEYS().filter(k => k.card !== false && k.roots?.length).sort((a, b) => titleOf(a).localeCompare(titleOf(b), 'en', { numeric: true }))) {
+        const src = [k.coverFrom, ...(k.products || [])].map(i => CATALOG.find(m => m.id === i)).find(m => m && productPhoto(m)) || CATALOG.find(m => k.roots.some(r => m.overviewId === r.asm) && productPhoto(m)) || CATALOG.find(m => k.roots.some(r => (m.assemblyIds || []).includes(r.asm)) && productPhoto(m));
+        const card = { id: k.id, name: titleOf(k), series: k.roots.length > 1 ? `${k.roots.length} versions` : '', description: k.roots.map(r => r.label).filter(Boolean).join(' · '), photo: src && productPhoto(src) }, at = out.findIndex(m => m.id === k.place);
+        if (k.place === 'end') out.push(card); else if (at >= 0) out.splice(at + 1, 0, card); else first.push(card);
+      }
+      return [...first, ...out];
+    },
+    /* is this drawing part of the version that was chosen? → its structure and the way back */
+    context(id) {
+      const q = location.hash.match(/[?&]set=(\w+)\.(\d+)/); if (q) sessionStorage.setItem('pkSet', `${q[1]}.${q[2]}`);
+      const [kid, n] = (sessionStorage.getItem('pkSet') || '').split('.'), k = SETTINGS?.pdfKeys?.[kid], r = k?.roots[+n]; if (!r) return null;
+      const all = nodes(), got = new Map(), walk = i => { const x = all.get(i); if (!x || got.has(i)) return; got.set(i, { ...x, linked: true }); (x.children || []).forEach(walk); };
+      walk(r.asm); if (!got.has(id)) return null;
+      return { m: { id: k.id, name: titleOf(k), overviewId: r.asm, overview: got.get(r.asm), assemblies: [...got.values()] },
+        crumb: `<a href="#/product/${k.id}">${esc(titleOf(k))}</a> › ${id === r.asm ? esc(r.label || '') : `<a href="#/catalog/${esc(r.asm)}">${esc(r.label || got.get(r.asm).title)}</a> ›`}` };
+    },
+    async view(kid) {
+      const k = SETTINGS.pdfKeys[kid], here = location.hash, L = (i, n) => `#/catalog/${esc(i)}?set=${kid}.${n}`;
+      if (k.roots.length === 1) return location.replace(L(k.roots[0].asm, 0));
+      const asm = await Promise.all(k.roots.map(r => api('/api/assemblies/' + r.asm).catch(() => null))); if (location.hash !== here) return;
+      $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a><h2>${esc(titleOf(k))}</h2><span class="muted">Choose your version</span><span style="flex:1"></span>${has('catalog.makepdf') ? '<button class="btn pri" id="pkvpdf" title="One PDF with all versions, one after the other, as set in the PDF configurator">🖨 Print combined PDF</button>' : ''}</div>
+        <div class="pkver">${k.roots.map((r, n) => { const a = asm[n]; if (!a) return ''; const im = a.self?.image || a.sheets?.[0]?.image;
+          const subs = [...new Map(a.items.filter(i => i.subAssembly).map(i => [i.subAssembly.id, i])).values()];
+          return `<section class="pkv"><a class="pkvtop" href="${L(a.id, n)}"><div class="pkvimg">${im ? `<img src="${esc(im)}" alt="">` : '⚙'}</div><div><b>${esc(r.label || a.title)}</b>${r.group ? `<span class="badge b-info">${esc(r.group)}</span>` : ''}<small>${esc(a.number)} · ${esc(a.title)}</small></div><span class="pkvgo">›</span></a>
+            <div class="pkvidx"><h4>Contents</h4>${subs.map(i => `<a href="${L(i.subAssembly.id, n)}"><span>${esc(i.part?.description || i.subAssembly.title)}</span><span class="muted">${esc(i.partNo)}</span></a>`).join('') || '<p class="muted small">No sub-assemblies</p>'}</div></section>`; }).join('')}</div></div>`;
+      $('#view').onclick = null; const b = $('#pkvpdf'); if (b) b.onclick = () => createKeyPdf(kid, { print: true });
+    },
+  };
+
   /* ---- Administration › PDF configurator ---- */
   window.adminPdfConfigurator = async function (head) {
     const [keys, drawings] = await Promise.all([api('/api/admin/pdf-keys'), api('/api/admin/drawings')]);
     let sel = sessionStorage.getItem('pdfKey'); if (sel !== 'new' && !keys.some(k => k.id === sel)) sel = keys[0]?.id || 'new';
-    const blank = { id: '', key: '', name: '', title: '', edition: '', roots: [], products: [], coverFrom: '', pageStyle: 'landscape', interactive: false, photos: true, revisions: false, compress: 'normal', layout: null };
+    const blank = { id: '', key: '', name: '', title: '', edition: '', roots: [], products: [], coverFrom: '', card: true, place: '', shared: 'repeat', pageStyle: 'landscape', interactive: false, photos: true, revisions: false, compress: 'normal', layout: null };
     let k = JSON.parse(JSON.stringify(keys.find(x => x.id === sel) || blank)), plan = null, dirty = false;
     const dw = new Map(drawings.map(d => [d.id, d])), prods = productsSorted(true);
     const dname = i => { const d = dw.get(i); return d ? `${d.number} rev ${d.rev} · ${d.title}` : `${i} (not found)`; };
@@ -87,8 +161,12 @@ if (typeof window !== 'undefined') {
         <div class="pkroots">${k.roots.map((r, i) => `<div class="pkroot"><span class="pkn">${i + 1}</span><span class="grow">${esc(dname(r.asm))}</span><input data-rg="${i}" value="${esc(r.group || '')}" placeholder="group (optional)" maxlength="80" list="pkgroups" class="pkg"><input data-rl="${i}" value="${esc(r.label)}" placeholder="label, e.g. SG basic (mechanical)" maxlength="80"><button class="btn sm" data-rmv="${i},-1" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-rmv="${i},1" ${i < k.roots.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm" data-rdel="${i}">✖</button></div>`).join('') || '<p class="muted small">No top level yet — add one below.</p>'}</div>
         <datalist id="pkgroups">${[...new Set(k.roots.map(r => r.group).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
         <p class="small muted">Top levels with the same <b>group</b> are printed together under the group name (for example "Mechanical" and "Automatic"). Leave it empty for no group. The same BOM can be used in several keys.</p>
+        <label class="pkshare">Drawings used by several top levels <select data-f="shared"><option value="repeat">Repeat in every version — one complete part list after the other</option><option value="once" ${k.shared === 'once' ? 'selected' : ''}>Print once — fewer pages on paper</option></select></label>
         <div class="row">${asmPicker(drawings, '', 'pkadd')}<button class="btn" id="pkaddb">＋ Add top level</button></div>
-        <h4>2 · Forside: which product cards give this PDF</h4>
+        <h4>2 · Forside</h4>
+        <div class="row"><label class="chk"><input type="checkbox" data-c="card" ${k.card !== false ? 'checked' : ''}> <b>Own card on the front page</b></label><label class="pkshare">Place <select data-f="place"><option value="">First</option><option value="end" ${k.place === 'end' ? 'selected' : ''}>Last</option>${prods.map(m => `<option value="${m.id}" ${k.place === m.id ? 'selected' : ''}>After ${esc(m.name)}</option>`).join('')}</select></label>${k.id && k.roots.length ? `<a class="btn sm" href="#/product/${k.id}">Open ›</a>` : ''}</div>
+        <p class="small muted">The card leads to a page like an index, where the customer chooses the version (one for every top level of step 1); the version leads to its top level. The photo comes from the product chosen in step 3.</p>
+        <p class="small">Also put the PDF tab on these product cards:</p>
         <div class="pkprods">${prods.map(m => `<label class="chk"><input type="checkbox" data-pp="${m.id}" ${k.products.includes(m.id) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('')}</div>
         <h4>3 · PDF</h4>
         <div class="pkrow3"><label>Cover and back cover from<select data-f="coverFrom"><option value="">(none)</option>${prods.map(m => `<option value="${m.id}" ${k.coverFrom === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
@@ -127,7 +205,7 @@ if (typeof window !== 'undefined') {
     const box = $('#pke');
     box.oninput = e => {
       const t = e.target;
-      if (t.dataset.f) { k[t.dataset.f] = t.value; dirty = true; if (t.tagName === 'SELECT' && t.dataset.f === 'pageStyle' && plan) { PDF_STYLE = t.value; pages(); } }
+      if (t.dataset.f) { k[t.dataset.f] = t.value; dirty = true; if (t.tagName === 'SELECT' && t.dataset.f === 'pageStyle' && plan) { PDF_STYLE = t.value; pages(); } if (t.dataset.f === 'shared') { plan = null; render(); } }
       else if (t.dataset.rl) { k.roots[+t.dataset.rl].label = t.value; dirty = true; }
       else if (t.dataset.rg) { k.roots[+t.dataset.rg].group = t.value; dirty = true; }
       else if (t.dataset.pp) { k.products = t.checked ? [...k.products, t.dataset.pp] : k.products.filter(x => x !== t.dataset.pp); dirty = true; }
@@ -140,7 +218,7 @@ if (typeof window !== 'undefined') {
       if (b.id === 'pkaddb') { const v = $('#pkadd').value; if (!v) return; if (k.roots.some(r => r.asm === v)) return toast('Already in this key'); k.roots.push({ asm: v, label: '' }); dirty = true; plan = null; render(); }
       else if (b.dataset.rmv) { const [i, d] = b.dataset.rmv.split(',').map(Number); [k.roots[i], k.roots[i + d]] = [k.roots[i + d], k.roots[i]]; dirty = true; plan = null; render(); }
       else if (b.dataset.rdel) { k.roots.splice(+b.dataset.rdel, 1); dirty = true; plan = null; render(); }
-      else if (b.dataset.mv) { const [i, d] = b.dataset.mv.split(',').map(Number); [plan.rows[i], plan.rows[i + d]] = [plan.rows[i + d], plan.rows[i]]; dirty = true; pages(); mark(); }
+      else if (b.dataset.mv) { const [i, d] = b.dataset.mv.split(',').map(Number); if (k.shared !== 'once' && plan.rows[i].part !== plan.rows[i + d].part) return toast('Each version stays together — change the order of the versions in step 1'); [plan.rows[i], plan.rows[i + d]] = [plan.rows[i + d], plan.rows[i]]; dirty = true; pages(); mark(); }
       else if (b.id === 'pkread') { if (dirty && !(await save())) return; render(); readPages(); }
       else if (b.id === 'pkall') { plan.rows.forEach(r => { if (r.kind !== 'cover' && r.kind !== 'back' || plan.cfg[r.kind]) r.on = true; }); dirty = true; pages(); mark(); }
       else if (b.id === 'pkstd') { if (!confirm('Back to the order of the structure, all pages ticked?')) return; await readPages(true); dirty = true; mark(); }
