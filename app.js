@@ -628,7 +628,7 @@ async function viewAdmin(tab) {
   const tabs = adminTabs();
   tab = adminTabsAll().some(t => t[0] === tab) ? tab : tabs[0][0];   // a hidden page still opens from a link
   const head = `<div class="tabs">${tabs.map(t => `<a href="#/admin/${t[0]}" class="${t[0] === tab ? 'active' : ''}">${t[1]}</a>`).join('')}</div>`;
-  return { datasheet: adminDataSheet, fdesign: adminForsideDesign, atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, errors: adminErrorCheck, ipdf: adminInteractivePdf, photos: adminPhotoEditor, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
+  return { pdfkeys: adminPdfConfigurator, datasheet: adminDataSheet, fdesign: adminForsideDesign, atools: adminToolsPage, publish: adminPublish, parts: adminParts, customers: adminCustomers, users: adminUsers, drawings: adminDrawings, dlist: adminDrawingList, plist: adminPictureList, cpdf: adminCatalogPdf, designer: adminDesigner, errors: adminErrorCheck, ipdf: adminInteractivePdf, photos: adminPhotoEditor, upload: adminUpload, import: adminImport, trash: adminTrash, export: adminExport, roles: adminRoles, forside: adminForside, top: adminTopLevel, bomed: adminBomEditor, revlog: adminRevLog }[tab](head);
 }
 async function adminParts(head) {
   const parts = await api('/api/admin/parts');
@@ -1656,7 +1656,7 @@ async function renderCatalogPdf(plan, edition, progress = () => {}, { only = nul
 
 /* ---- "Create catalog PDF": ask where to save first (needs the click), then build and write ---- */
 async function createCatalogPdf(machineId, override) {
-  const m = CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);
+  const m = (override?.plan && !machineId ? override.plan.m : null) || CATALOG.find(x => x.id === machineId) || CATALOG.find(x => x.overviewId);   // PDF keys (PDF configurator) bring their own name
   const edition0 = override?.edition, today = new Date().toISOString().slice(0, 10);
   const name = `${String(m.model || m.name).replace(/[^\w-]+/g, '-')}_spare_parts_list_${today}.pdf`;
   let handle = null, view = null;
@@ -2270,7 +2270,7 @@ function forsideCards(list, cfg, asCustomer = !has('admin.drawings')) {   // the
   const D = ForsideDesign.get(cfg);
   return list.map(m => { const shut = m.locked && asCustomer, tag = shut ? 'div' : 'a';
     return `<${tag} class="pcard${m.hidden ? ' phidden' : ''}${m.locked ? ' plocked' : ''}" ${shut ? `title="${esc(D.locked.note || D.locked.label)}"` : `href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}"`}>
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${!shut && has('catalog.makepdf') ? Object.values(SETTINGS?.pdfKeys || {}).filter(x => x.products?.includes(m.id) && x.roots?.length).map((x, n) => `<span class="pkeytab" style="top:${6 + n * 20}px" data-pkey="${esc(x.id)}" title="Create the catalogue PDF ${esc(x.name)} (key ${esc(x.key)})">📄 ${esc(x.key)}</span>`).join('') : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
       <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden && D.hidden.show && D.hidden.label ? ` <span class="badge b-warn">${esc(D.hidden.label)}</span>` : ''}${m.locked && D.locked.label ? ` <span class="badge b-gray plockb">${esc(D.locked.label)}</span>` : ''}
         ${m.description && D.showText ? `<p>${esc(m.description)}</p>` : ''}${m.locked && D.locked.note ? `<div class="pnote">${esc(D.locked.note)}</div>` : ''}</div></${tag}>`; }).join('');
 }
@@ -2282,7 +2282,9 @@ async function viewForside() {
       ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
     ${list.length ? `<div class="pgrid">${forsideCards(list, SETTINGS?.forside)}</div>`
       : '<div class="card muted">No products yet.</div>'}</div>`;
-  $('#view').onclick = e => { const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
+  $('#view').onclick = e => {
+    const kt = e.target.closest('[data-pkey]'); if (kt) { e.preventDefault(); e.stopPropagation(); createKeyPdf(kt.dataset.pkey, { print: true }); return; }
+    const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
 }
 
 /* original spare parts book of a product: opens in a new tab (online demo: decrypted in the browser) */
@@ -2955,7 +2957,7 @@ new MutationObserver(() => document.querySelectorAll('select.asmpick:not([data-e
 /** Administration tabs this account may open (by its rights) */
 const adminTabs = () => adminTabsAll().filter(t => t[0] === 'atools' || toolOn('tab:' + t[0]));   // without the pages hidden in Administrator tools
 function adminTabsAll() {
-  return [['datasheet', '📋 Data sheet', has('admin.parts', 'admin.parts.edit', 'admin.drawings', 'admin.customers', 'admin.customers.edit', 'admin.revlog')], ['forside', '🏠 Forside', has('admin.drawings')], ['fdesign', '🖌 Forside designer', has('admin.settings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
+  return [['pdfkeys', '🧩 PDF configurator', has('admin.settings')], ['datasheet', '📋 Data sheet', has('admin.parts', 'admin.parts.edit', 'admin.drawings', 'admin.customers', 'admin.customers.edit', 'admin.revlog')], ['forside', '🏠 Forside', has('admin.drawings')], ['fdesign', '🖌 Forside designer', has('admin.settings')], ['top', '★ Top level', has('admin.drawings')], ['bomed', '✏ BOM editor', has('admin.drawings')],
     ['parts', 'Parts and prices', has('admin.parts', 'admin.parts.edit')], ['customers', 'Customers', has('admin.customers', 'admin.customers.edit')],
     ['users', `Users${ME?.pendingCount ? ` <span class="count">${ME.pendingCount}</span>` : ''}`, has('admin.users')], ['roles', '🔑 Account types', has('admin.users')],
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],

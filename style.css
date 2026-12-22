@@ -379,6 +379,20 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .plock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:calc(var(--fd-h,111px) * .28);filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
 .pnote{font-size:var(--fd-txt,11.5px);color:#64748b;margin-top:3px;font-style:italic}
 .plockpage{max-width:520px;margin:40px auto;text-align:center}
+.pkgrid{display:grid;grid-template-columns:220px 1fr;gap:16px;align-items:start}
+.pklist{display:grid;gap:6px}.pkitem{display:grid;text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;cursor:pointer;font:inherit}
+.pkitem span{font-size:12.5px}.pkitem small{color:#64748b;font-size:11px}.pkitem.on{border-color:var(--pri);background:var(--pri2)}.pkitem.new{color:var(--pri);border-style:dashed}
+.pkedit{min-width:0}.pkedit .asmpick,.pkedit .apk{max-width:100%}.pkroot{flex-wrap:wrap}.pkroot .grow{min-width:180px}
+.pkedit h4{margin:16px 0 6px;font-size:13.5px}.pkrow,.pkrow3{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.pkrow3{grid-template-columns:1fr 1fr 1fr}
+.pkrow label,.pkrow3 label{display:grid;gap:3px;font-size:12.5px}
+.pkroots{display:grid;gap:5px;margin-bottom:6px}.pkroot{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:13px}
+.pkroot input{width:200px}.pkroot input.pkg{width:130px}.pkn{font-weight:700;color:var(--pri);min-width:16px}
+.pkprods{display:flex;flex-wrap:wrap;gap:4px 16px}
+.pktab{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:4px}.pktab td{border-bottom:1px solid var(--line);padding:3px 6px}
+.pktab tr.off td{opacity:.45}.pktab tr.pkpart td{background:#f1f5f9;font-weight:700;padding:6px}.pktab tr.pkgrp td{background:var(--pri2);color:var(--pri);font-weight:700;padding:6px;text-transform:uppercase;letter-spacing:.04em;font-size:12px}
+.pkbar{margin-top:14px;position:sticky;bottom:0;background:#fff;padding:8px 0;border-top:1px solid var(--line)}
+.pkeytab{position:absolute;left:6px;background:var(--pri);color:#fff;font:700 10px/1 system-ui,sans-serif;padding:4px 6px;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:pointer;opacity:.92;max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pkeytab:hover{opacity:1}
 .dstop{gap:8px;align-items:center;margin-bottom:8px}
 .dswrap{overflow:auto;max-height:calc(100vh - 250px);border:1px solid var(--line);border-radius:8px}
 .dstab{border-collapse:collapse;font-size:12px;min-width:100%}

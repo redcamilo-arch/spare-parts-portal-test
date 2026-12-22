@@ -426,6 +426,11 @@ window.STATIC_SITE = true;
       need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text, !!b.force); if (!l) throw err(400, 'Write a description that is not the number');
       for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
     }
+    if (p === '/api/admin/pdf-keys' && M === 'GET') { need(u, 'admin.settings'); return Object.values(db.settings.pdfKeys || {}).sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })); }
+    if (p === '/api/admin/pdf-keys' && M === 'POST') { need(u, 'admin.settings'); try { const k = PdfKeys.clean({ ...b, savedBy: u.name || u.email }, db.settings.pdfKeys || {}); (db.settings.pdfKeys ??= {})[k.id] = k; save(); return k; } catch (e) { throw err(e.status || 400, e.message); } }
+    if ((m = p.match(/^\/api\/admin\/pdf-keys\/(\w+)\/delete$/))) { need(u, 'admin.settings'); if (db.settings.pdfKeys) delete db.settings.pdfKeys[m[1]]; save(); return { ok: true }; }
+    if ((m = p.match(/^\/api\/pdf-keys\/(\w+)$/))) { need(u, 'catalog.makepdf', 'admin.settings'); const k = db.settings.pdfKeys?.[m[1]]; if (!k) throw err(404, 'Unknown PDF key'); const mc = db.machines.find(x => x.id === k.coverFrom);
+      return { ...k, cover: mc?.cover ? img(mc.cover) : null, back: mc?.back ? img(mc.back) : null, interactivePdf: InteractivePdf.clean(db.settings.interactivePdf), design: db.settings.catalogDesign || null, designs: db.settings.drawingDesigns || {}, watermark: db.settings.watermark ? img(db.settings.watermark) : null }; }
     if ((m = p.match(/^\/api\/admin\/data-sheet\/(\w+)$/))) { const t = DataSheet.TABLES[m[1]]; if (!t) throw err(404, 'Unknown table'); need(u, ...t[1]); return DataSheet.rows(db, m[1]); }
     if (p === '/api/admin/forside-design' && M === 'POST') { need(u, 'admin.settings'); db.settings.forside = ForsideDesign.clean(b); save(); return db.settings.forside; }
     if (p === '/api/admin/interactive-pdf' && M === 'POST') { need(u, 'admin.settings'); db.settings.interactivePdf = InteractivePdf.clean(b); save(); return db.settings.interactivePdf; }
