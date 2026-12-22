@@ -379,6 +379,9 @@ td.mono{font-family:ui-monospace,Consolas,monospace}
 .plock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:calc(var(--fd-h,111px) * .28);filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
 .pnote{font-size:var(--fd-txt,11.5px);color:#64748b;margin-top:3px;font-style:italic}
 .plockpage{max-width:520px;margin:40px auto;text-align:center}
+.bkgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:16px;align-items:start}.bkbox{border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}.bkbox h3{margin:0 0 6px}
+.bktab{border-collapse:collapse;margin:10px 0;font-size:13px}.bktab th,.bktab td{padding:4px 14px 4px 0;text-align:right;border-bottom:1px solid var(--line)}.bktab th:first-child,.bktab td:first-child{text-align:left}
+.bkwarn{background:#fef3c7;border-radius:8px;padding:8px 10px;font-size:13px;margin:8px 0}.bkok{background:#dcfce7;border-radius:8px;padding:8px 10px;font-size:13px;margin:8px 0}
 .pkgrid{display:grid;grid-template-columns:220px 1fr;gap:16px;align-items:start}
 .pklist{display:grid;gap:6px}.pkitem{display:grid;text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;cursor:pointer;font:inherit}
 .pkitem span{font-size:12.5px}.pkitem small{color:#64748b;font-size:11px}.pkitem.on{border-color:var(--pri);background:var(--pri2)}.pkitem.new{color:var(--pri);border-style:dashed}

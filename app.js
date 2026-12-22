@@ -2836,13 +2836,15 @@ async function adminPublish(head) {
 }
 async function adminExport(head) {
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">Downloads <b>all the portal's information</b> as one ZIP file on this computer — a backup, and the way to move the data to another place (for example the online database). Nothing is sent anywhere.</p>
+    <p class="muted small">The portal keeps its data in <b>this browser on this computer</b>. Export it to a ZIP file to have a backup or to move it; import the ZIP on the other computer. Nothing is sent anywhere.</p>
+    <div class="bkgrid"><section class="bkbox"><h3>⬇ Export</h3><p class="small muted">Everything in this browser → one ZIP file. It contains prices and customers: keep it in a safe place.</p>
     <div class="expopts">
       <label><input type="checkbox" checked disabled> <b>Data</b> — products, structure, BOMs, parts, prices, customers, orders, revision log (JSON + CSV files for Excel)</label>
       <label><input type="checkbox" checked disabled> <b>Pictures you added</b> — part pictures, product photos, uploaded drawings and covers</label>
       <label><input type="checkbox" id="expdwg"> Drawing pages of the parts books <span class="muted">(about 130 MB)</span></label>
     </div>
-    <div class="row"><button class="btn pri" id="expgo">⬇ Create ZIP</button><span id="expmsg" class="muted small"></span></div></div>`;
+    <div class="row"><button class="btn pri" id="expgo">⬇ Create ZIP</button><span id="expmsg" class="muted small"></span></div></section>${DataBackup.html()}</div></div>`;
+  DataBackup.bind(() => adminExport(head));
   $('#expgo').onclick = async () => {
     const btn = $('#expgo'), msg = t => { $('#expmsg').textContent = t; };
     btn.disabled = true;
@@ -2963,7 +2965,7 @@ function adminTabsAll() {
     ['dlist', 'Drawing list', has('admin.drawings', 'admin.parts')], ['plist', 'Picture list', has('admin.drawings', 'admin.parts')],
     ['cpdf', '📄 Catalog PDF', has('admin.settings')], ['designer', '🎨 Catalog Designer', has('admin.settings')], ['errors', '⚠ Error check', has('admin.settings')], ['ipdf', '🖱 Interactive PDF', has('admin.settings')], ['photos', '🖼 Photo editor', has('admin.parts.edit')], ['drawings', 'Drawings and balloons', has('admin.drawings')],
     ['upload', '⬆ Upload drawings & pictures', has('admin.drawings')], ['import', '⬆ Import data', has('admin.drawings')],
-    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '⬇ Export (ZIP)', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI], ['atools', '🧰 Administrator tools', isAdminRole()]].filter(t => t[2]);
+    ['revlog', 'Revision log', has('admin.revlog')], ['trash', '🗑 Deleted', has('admin.drawings')], ['export', '💾 Data backup', has('admin.export')], ['publish', '☁ Publish', has('admin.publish') && !!window.LocalAPI], ['atools', '🧰 Administrator tools', isAdminRole()]].filter(t => t[2]);
 }
 const STATUS = { pending: ['Waiting for approval', 'b-warn'], active: ['Active', 'b-ok'], blocked: ['Blocked', 'b-bad'] };
 const stBadge = s => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;

@@ -280,6 +280,24 @@ window.STATIC_SITE = true;
     if (p === '/api/me') return { user: publicUser(u), settings: db.settings, customer: isCust(u) ? custOf(u) : null };
     if (p === '/api/me/password') throw err(400, 'In this online demo, access is protected by the site password.');
     if (p === '/api/pictures') return Object.values(db.parts).filter(pt => pt.image).map(pt => ({ partNo: pt.partNo, description: pt.description, image: pt.image, sig: pt.image.length + ':' + pt.image.slice(-24) }));
+    /* Data backup: a ZIP replaces the data of this browser. The data from before is kept (one copy) and can be exchanged back.
+       Everything is written in one step: when the browser has no room, nothing changes. The page reloads afterwards. */
+    if (p === '/api/admin/backup') { need(u, 'admin.export'); return { now: window.DataBackup.counts(db), prev: await idb('get', null, DB_KEY + ':before-info') || null }; }
+    if (p === '/api/admin/backup/import' || p === '/api/admin/backup/undo') {
+      need(u, 'admin.export'); need(u, 'admin.users');
+      const undo = p.endsWith('undo'), old = undo ? await idb('get', null, DB_KEY + ':before') : null;
+      if (undo && !old) throw err(404, 'There is no earlier data');
+      const next = undo ? old.db : window.DataBackup.check(b.db);
+      const mine = { db, dirty: STATE.dirty, keep: STATE.keep, cloudAt: STATE.cloudAt, options: STATE.options }, state = undo ? { dirty: old.dirty, keep: old.keep, cloudAt: old.cloudAt, options: old.options } : { dirty: true, keep: false, cloudAt: STATE.cloudAt, options: null };
+      const d = await (idbP ||= openDb());
+      await new Promise((ok, ko) => { const t = d.transaction('kv', 'readwrite'), s = t.objectStore('kv'), bad = () => ko(err(507, 'This browser has no room for the backup. Nothing was changed.'));
+        t.oncomplete = ok; t.onerror = t.onabort = bad;
+        s.put(mine, DB_KEY + ':before'); s.put({ at: new Date().toISOString(), counts: window.DataBackup.counts(db) }, DB_KEY + ':before-info'); s.put({ db: next, ...state }, DB_KEY); });
+      db = next; Object.assign(STATE, state);
+      const same = next.users.find(x => x.email === u.email && x.status === 'active' && x.active !== false);
+      if (same) sessionStorage.setItem(USER_KEY, same.id); else sessionStorage.removeItem(USER_KEY);
+      return { ok: true };
+    }
     if (p === '/api/admin/export') { need(u, 'admin.export'); return { exportedAt: new Date().toISOString(), version: document.querySelector('meta[name=app-version]')?.content || '', db: structuredClone(db) }; }
     if (p === '/api/catalog') return db.machines.map(m => ({ ...m, cover: undefined, back: undefined, photo: m.photo ? img(m.photo) : null, assemblyIds: window.BomImport.machineAssemblyIds(db, m), overview: (o => o && { id: o.id, key: o.key, number: o.number, rev: o.rev, title: o.title, image: db.parts[o.number]?.image || null, children: [...new Set(o.items.filter(i => i.assemblyId).map(i => i.assemblyId))] })(db.assemblies.find(o => o.id === m.overviewId)), assemblies: window.BomImport.machineAssemblyIds(db, m).map(id => { const a = db.assemblies.find(a => a.id === id); return { id: a.id, key: a.key, number: a.number, rev: a.rev, title: a.title, items: a.items.length, linked: isLinked(a), children: [...new Set(a.items.filter(i => i.assemblyId).map(i => i.assemblyId))] }; }).sort((x, y) => x.title.localeCompare(y.title) || String(x.rev).localeCompare(String(y.rev))) }));
     let m;

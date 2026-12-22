@@ -15,6 +15,7 @@ const TOOLS = [
     ['picup', '＋ Add pictures in the parts lists', 'Double-click on an empty picture; Replace and Remove in the part window', ''],
     ['revedit', 'Change revision in the structure', 'Double-click on a revision in the structure', ''],
     ['mkpdf', '📄 Create catalog PDF (button in the structure)', 'The same button stays on the Catalog PDF page', '.tpdf'],
+    ['bkimport', '⬆ Import a backup ZIP (Data backup)', 'Replaces the data of this browser with a ZIP made with Export', '.bkimport'],
     ['pkeytab', '📄 PDF key on the Forside cards', 'The small tab that creates the PDF of a PDF key (PDF configurator)', '.pkeytab'],
     ['thumbpan', '🔍 Look around in the small pictures', 'Mouse over a part picture: it opens bigger, moving the mouse shows every corner, the wheel zooms in and out', ''],
     ['scan', '📷 Find a part from a photo', 'The camera in the search field', '#scanbtn'],
