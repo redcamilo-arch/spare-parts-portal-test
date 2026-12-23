@@ -26,7 +26,16 @@
       const look = data.look ? L.ForsideDesign.clean(data.look) : null;
       if (JSON.stringify(look) !== JSON.stringify(db.settings.forside || null)) { R.changed.push('The look of the cards (Forside designer)'); if (look) db.settings.forside = look; else delete db.settings.forside; }
       for (const p of data.products) {
-        const m = db.machines.find(x => x.id === p?.id); if (!m) { skip(p?.name, 'this product is not here (perhaps in Deleted)'); continue; }
+        let m = db.machines.find(x => x.id === p?.id);
+        if (!m && p?.new === true && /^\w{1,60}$/.test(p.id || '') && !all[p.id] && String(p.name || '').trim()) {   // a new, empty product: only a card, the top level is chosen later
+          if ((db.trash || []).some(e => JSON.stringify(e).includes(`"id":"${p.id}"`))) { skip(p.name, 'it is in Deleted; restore it there'); continue; }
+          if (db.machines.some(x => String(x.name).toLowerCase() === String(p.name).trim().toLowerCase())) { skip(p.name, 'there is already a product with this name'); continue; }
+          m = { id: p.id, model: '', name: '', source: 'Added with a design ZIP', overviewId: null, assemblyIds: [], cover: null, back: null, order: 0 }; db.machines.push(m);
+          try { L.editMachine(db, m.id, { name: p.name, description: p.description || '', order: p.order, hidden: p.hidden, locked: p.locked, ...(p.photo ? { photo: p.photo } : {}) }); m.series = String(p.series || '').trim().slice(0, 80); R.added.push(m.name); }
+          catch (e) { db.machines = db.machines.filter(x => x !== m); skip(p.name, e.message); }
+          continue;
+        }
+        if (!m) { skip(p?.name, 'this product is not here (perhaps in Deleted)'); continue; }
         const was = JSON.stringify(card(m)), own = String(p.photo || '');
         try { L.editMachine(db, m.id, { ...(p.name !== undefined && String(p.name) !== m.name ? { name: p.name } : {}), description: p.description, order: p.order, hidden: p.hidden, locked: p.locked, ...(own.startsWith('data:') ? { photo: own } : own || p.photo === undefined ? {} : { photo: null }) }); } catch (e) { skip(p.name, e.message); }
         if (/^\/(catalog\/product-photos|uploads)\/[\w./-]+$/.test(own) && !own.includes('..')) m.photo = own;
