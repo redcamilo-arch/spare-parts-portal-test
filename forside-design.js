@@ -8,6 +8,7 @@
     seriesSize: 10.5, titleSize: 13.5, textSize: 11.5, lines: 3, showText: true,
     opacity: 100, fit: 'contain', shadow: true, align: 'left',
     titleTop: false, upper: false, line: false, lineColor: '#dc2626',
+    cardH: 0, photoW: 58, cards: {},   // cardH 0 = as high as the content; cards = own settings of single cards, on top of the settings for all
     layout: 'auto', cols: 3, headSize: 20, colCard: ['', '', '', '', ''], rest: '', places: {}, mods: {}, rowH: {},   // free places, like a table: id → [column, row, columns wide, rows high]; mods = titles and spaces; rowH = fixed row heights in px
     hidden: { opacity: 55, gray: false, blur: 0, label: 'hidden', show: true },
     locked: { opacity: 70, gray: true, blur: 0, label: 'Locked', icon: true, note: 'Contact us for access' },
@@ -31,6 +32,23 @@
     return out;
   }
   function rowH(x) { const out = {}; for (const [r, v] of Object.entries(x && typeof x === 'object' ? x : {}).slice(0, MAXR)) if (/^\d{1,2}$/.test(r) && +r < MAXR && +v > 0) out[r] = num(v, 10, 800, 100); return out; }
+  /* what one card can have on its own: key → how the value is checked. The first ones are the same as for all cards */
+  const list = (...v) => x => v.includes(x) ? x : undefined, bool = x => typeof x === 'boolean' ? x : undefined, range = (lo, hi) => x => { const n = num(x, lo, hi, NaN); return Number.isFinite(n) ? n : undefined; };
+  const OWN = { photoH: range(60, 600), pad: range(0, 40), radius: range(0, 40), opacity: range(10, 100), photoW: range(20, 80), fit: list('contain', 'cover'), align: list('left', 'center'),
+    seriesSize: range(8, 30), titleSize: range(9, 48), textSize: range(8, 30), lines: range(1, 12), showText: bool, titleTop: bool, upper: bool, line: bool, lineColor: x => /^#[0-9a-f]{6}$/i.test(x) ? x : undefined,
+    kind: list('top', 'side'), low: bool, zoom: range(30, 300), px: range(0, 100), py: range(0, 100) };
+  function cards(o) {
+    const out = {}; for (const [id, v] of Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 500)) { if (!/^\w{1,60}$/.test(id) || !v || typeof v !== 'object') continue;
+      const c = {}; for (const [k, ok] of Object.entries(OWN)) if (v[k] !== undefined && v[k] !== null) { const x = ok(v[k]); if (x !== undefined) c[k] = x; } if (Object.keys(c).length) out[id] = c; }
+    return out;
+  }
+  /* one card: the settings for all, with its own on top. side = its column asks for text left, photo right */
+  function card(c, id, side = false) { const o = c.cards?.[id] || {}, s = o.kind ? o.kind === 'side' : side; return { ...c, zoom: 100, px: 50, py: 50, low: false, ...(s ? { fit: 'cover' } : {}), ...o, side: s, own: o }; }
+  function cardVars(e) {
+    const V = { photoH: ['--fd-h', 'px'], radius: ['--fd-r', 'px'], pad: ['--fd-pad', 'px'], seriesSize: ['--fd-ser', 'px'], titleSize: ['--fd-tit', 'px'], textSize: ['--fd-txt', 'px'], lines: ['--fd-lines', ''], fit: ['--fd-fit', ''], align: ['--fd-align', ''], lineColor: ['--fd-line', ''], photoW: ['--fd-pw', '%'] };
+    let s = ''; for (const [k, [v, u]] of Object.entries(V)) if (e.own[k] !== undefined || (k === 'fit' && e.side)) s += `${v}:${e[k]}${u};`;
+    if (e.own.opacity !== undefined) s += `--fd-op:${e.opacity / 100};`; if (e.zoom !== 100) s += `--fd-z:${e.zoom / 100};`; if (e.px !== 50 || e.py !== 50) s += `--fd-pos:${e.px}% ${e.py}%;`; if (e.low) s += 'align-self:start;'; return s;
+  }
   function clean(b) {
     if (!b || typeof b !== 'object') return null;
     const s = STD, cols = Math.round(num(b.cols, 1, 5, s.cols)), md = mods(b.mods), pl = places(b.places, cols, md);
@@ -39,6 +57,7 @@
       seriesSize: num(b.seriesSize, 8, 30, s.seriesSize), titleSize: num(b.titleSize, 9, 48, s.titleSize), textSize: num(b.textSize, 8, 30, s.textSize), lines: num(b.lines, 1, 12, s.lines), showText: b.showText !== false,
       opacity: num(b.opacity, 10, 100, s.opacity), fit: b.fit === 'contain' ? 'contain' : 'cover', shadow: b.shadow !== false, align: ['left', 'center'].includes(b.align) ? b.align : 'left',
       titleTop: !!b.titleTop, upper: !!b.upper, line: !!b.line, lineColor: /^#[0-9a-f]{6}$/i.test(b.lineColor) ? b.lineColor : s.lineColor,
+      cardH: +b.cardH > 0 ? num(b.cardH, 60, 800, 0) : 0, photoW: num(b.photoW, 20, 80, s.photoW), cards: cards(b.cards),
       layout: b.layout === 'free' ? 'free' : 'auto', cols, headSize: num(b.headSize, 10, 60, s.headSize), colCard: five(i => b.colCard?.[i] === 'side' ? 'side' : ''), rest: txt(b.rest, 60, ''), places: pl, mods: Object.fromEntries(Object.entries(md).filter(([id]) => pl[id])), rowH: rowH(b.rowH),
       hidden: look(b.hidden, s.hidden), locked: look(b.locked, s.locked),
     };
@@ -47,7 +66,7 @@
   const filt = l => [l.gray ? 'grayscale(1)' : '', l.blur ? `blur(${l.blur}px)` : ''].filter(Boolean).join(' ') || 'none';
   function vars(cfg) {   // CSS variables for .forside
     const c = get(cfg);
-    return `--fd-w:${c.cardW}px;--fd-h:${c.photoH}px;--fd-gap:${c.gap}px;--fd-r:${c.radius}px;--fd-pad:${c.pad}px;--fd-ser:${c.seriesSize}px;--fd-tit:${c.titleSize}px;--fd-txt:${c.textSize}px;--fd-lines:${c.lines};--fd-op:${c.opacity / 100};--fd-fit:${c.fit};--fd-align:${c.align};--fd-line:${c.lineColor};--fd-cols:${c.cols};--fd-head:${c.headSize}px;`
+    return `--fd-w:${c.cardW}px;--fd-h:${c.photoH}px;--fd-gap:${c.gap}px;--fd-r:${c.radius}px;--fd-pad:${c.pad}px;--fd-ser:${c.seriesSize}px;--fd-tit:${c.titleSize}px;--fd-txt:${c.textSize}px;--fd-lines:${c.lines};--fd-op:${c.opacity / 100};--fd-fit:${c.fit};--fd-align:${c.align};--fd-line:${c.lineColor};--fd-cols:${c.cols};--fd-head:${c.headSize}px;--fd-pw:${c.photoW}%;${c.cardH ? `--fd-ch:${c.cardH}px;` : ''}`
       + `--fd-hop:${c.hidden.opacity / 100};--fd-hf:${filt(c.hidden)};--fd-lop:${c.locked.opacity / 100};--fd-lf:${filt(c.locked)};`;
   }
   /* free places → { items: [{ id, m or mod, box }], rows: [css height], rest: [cards without a place], n: number of rows } */
@@ -55,7 +74,7 @@
     const c = get(cfg), items = [], by = new Map(list.map(m => [m.id, m]));
     for (const [id, box] of Object.entries(c.places)) { const m = by.get(id), mod = c.mods[id]; if (m || mod) items.push({ id, m, mod, box }); }
     const n = Math.max(0, ...items.map(i => i.box[1] + i.box[3])) + extra, on = r => items.filter(i => i.box[1] <= r && r < i.box[1] + i.box[3]);
-    const rows = Array.from({ length: n }, (_, r) => { const a = on(r); return c.rowH[r] ? c.rowH[r] + 'px' : !a.some(i => i.m) && a.some(i => i.mod?.type === 'title') ? 'auto' : 'minmax(40px,1fr)'; });   // a row with only a title is as low as the title
+    const rows = Array.from({ length: n }, (_, r) => { const a = on(r); return c.rowH[r] ? c.rowH[r] + 'px' : !a.some(i => i.m) && a.some(i => i.mod?.type === 'title') ? 'auto' : c.cardH ? c.cardH + 'px' : 'minmax(40px,1fr)'; });   // a row with only a title is as low as the title
     const cuts = items.filter(i => i.box[2] === c.cols).map(i => i.box[1]), sec = i => cuts.filter(r => r <= i.box[1]).length * 2 - (cuts.includes(i.box[1]) ? 1 : 0);
     items.sort((a, b) => sec(a) - sec(b) || a.box[0] - b.box[0] || a.box[1] - b.box[1]);   // reading order on a phone: column by column, between the full-width titles
     return { items, rows, n, rest: list.filter(m => !c.places[m.id]) };
@@ -81,5 +100,5 @@
     const c = get(cfg), p = {}; for (const [k, b] of Object.entries(c.places)) { if (b[1] === r && b[3] === 1) continue; p[k] = b[1] > r ? [b[0], b[1] - 1, b[2], b[3]] : b[1] + b[3] > r ? [b[0], b[1], b[2], b[3] - 1] : b; }
     const h = {}; for (const [k, v] of Object.entries(c.rowH)) if (+k !== r) h[+k > r ? +k - 1 : k] = v; return { places: p, rowH: h };
   }
-  return { STD, clean, get, vars, arrange, place, addRow, delRow, hit };
+  return { STD, OWN, clean, get, vars, card, cardVars, arrange, place, addRow, delRow, hit };
 });
