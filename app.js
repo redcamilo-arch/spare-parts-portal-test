@@ -2303,8 +2303,16 @@ function forsideHtml(cfg, edit = false) {
     ${has('admin.drawings') ? '<div class="fhead fedit"><a class="btn sm" href="#/admin/forside">✏ Edit front page</a></div>' : ''}
     ${list.length ? forsideBody(list, cfg, edit) : '<div class="card muted">No products yet.</div>'}</div>`;
 }
+/* the front page as another account type sees it: the choice is shared with the Forside designer (this browser tab only) */
+const asOptions = (roles, as) => roles.map(r => `<option value="${esc(r.id)}" ${r.id === as?.id ? 'selected' : ''}>${esc(r.name)}${r.id === ME.role ? ' (you)' : ''}</option>`).join('');
 async function viewForside() {
-  sessionStorage.removeItem('pkSet'); $('#view').innerHTML = forsideHtml(SETTINGS?.forside);
+  const hash = location.hash, roles = has('admin.users') && toolOn('fdviewas') ? await api('/api/admin/roles').catch(() => []) : []; if (location.hash !== hash) return;
+  const as = roles.find(r => r.id === sessionStorage.getItem('fdAs')) || roles.find(r => r.id === ME.role), other = as && as.id !== ME.role;
+  sessionStorage.removeItem('pkSet');
+  $('#view').innerHTML = (roles.length ? `<div class="forside"><label class="fdas fdasbar${other ? ' on' : ''}">👁 See the front page as <select id="fsas">${asOptions(roles, as)}</select>${other ? `<span class="small">This is what “${esc(as.name)}” sees. You are still signed in as ${esc(ME.name)}.</span><button type="button" class="btn sm" id="fsback">Back to my view</button>` : ''}</label></div>` : '')
+    + seeAs(other ? as : null, () => forsideHtml(SETTINGS?.forside));
+  const go = id => { sessionStorage.setItem('fdAs', id); viewForside(); };
+  if ($('#fsas')) $('#fsas').onchange = e => go(e.target.value); if ($('#fsback')) $('#fsback').onclick = e => { e.preventDefault(); go(ME.role); };
   $('#view').onclick = e => {
     const kt = e.target.closest('[data-pkey]'); if (kt) { e.preventDefault(); e.stopPropagation(); createKeyPdf(kt.dataset.pkey, { print: true }); return; }
     const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
@@ -3163,7 +3171,7 @@ async function adminForsideDesign(head) {
       : i.opts ? `<label class="tx">${i.label}<select data-k="${i.k}">${i.opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
       : `<label>${i.label}<input type="range" data-k="${i.k}" min="${i.lo}" max="${i.hi}" step="${i.step}"><output data-o="${i.k}"></output></label>`).join('')}</div>`).join('')}
       <div class="row" style="margin-top:12px"><button class="btn pri" id="fdsave">Save</button><button class="btn" id="fdundo">Discard</button><button class="btn" id="fdstd" title="Back to the standard look (press Save to keep it)">Standard</button></div></div>
-      <div class="fdprev">${roles.length ? `<label class="fdas">👁 See the front page as <select id="fdas">${roles.map(r => `<option value="${esc(r.id)}" ${r.id === as?.id ? 'selected' : ''}>${esc(r.name)}${r.id === ME.role ? ' (you)' : ''}</option>`).join('')}</select><span class="small muted">Only the picture below changes; you stay signed in as you are.</span></label>` : ''}<h5>Front page</h5><p class="small muted" id="fdhint"></p><div class="fdbar" id="fdbar" hidden></div><div class="fdwin"><div id="fdp1"></div></div><div id="fdsample"><h5>Examples only, not part of the front page: normal · hidden · locked</h5><div id="fdp2"></div></div></div></div></div>`;
+      <div class="fdprev">${roles.length ? `<label class="fdas">👁 See the front page as <select id="fdas">${asOptions(roles, as)}</select><span class="small muted">The picture below and your Catalogue page change; you stay signed in as you are.</span></label>` : ''}<h5>Front page</h5><p class="small muted" id="fdhint"></p><div class="fdbar" id="fdbar" hidden></div><div class="fdwin"><div id="fdp1"></div></div><div id="fdsample"><h5>Examples only, not part of the front page: normal · hidden · locked</h5><div id="fdp2"></div></div></div></div></div>`;
   const unit = Object.fromEntries(GROUPS.flatMap(g => g[1]).map(i => [i.k, i.unit]));
   const fill = () => { $$('[data-k]').forEach(el => { const v = getK(el.dataset.k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; const o = $(`[data-o="${el.dataset.k}"]`); if (o) o.textContent = v + (unit[el.dataset.k] || '');
     const i = +(el.dataset.k.match(/^colCard\.(\d)/)?.[1] ?? -1), free = cfg.layout === 'free'; if (i >= 0 || ['cols', 'rest', 'headSize'].includes(el.dataset.k)) el.closest('label').hidden = !free || i >= cfg.cols; if (el.dataset.k === 'cardW') el.closest('label').title = free ? 'Used for the part below the free places' : ''; }); };
