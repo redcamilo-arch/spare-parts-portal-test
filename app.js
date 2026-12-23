@@ -2300,7 +2300,6 @@ function forsideBody(list, cfg, edit = false) {
 function forsideHtml(cfg, edit = false) {
   const list = PkNav.all(has('admin.drawings'));   // products and combined products
   return `<div ${forsideAttrs(cfg)}>
-    ${has('admin.drawings') ? '<div class="fhead fedit"><a class="btn sm" href="#/admin/forside">✏ Edit front page</a></div>' : ''}
     ${list.length ? forsideBody(list, cfg, edit) : '<div class="card muted">No products yet.</div>'}</div>`;
 }
 /* a yellow note that floats over the page at the left: only its icon until you click it, and it takes no room in the page */
@@ -2314,6 +2313,7 @@ async function viewForside() {
   const as = roles.find(r => r.id === sessionStorage.getItem('fdAs')) || roles.find(r => r.id === ME.role), other = as && as.id !== ME.role;
   sessionStorage.removeItem('pkSet');
   $('#view').innerHTML = (roles.length ? ynote('fdAs', '👁', `See the front page as${other ? ' (now: ' + as.name + ')' : ''}`, `<label>See the front page as <select id="fsas">${asOptions(roles, as)}</select></label>${other ? `<span class="small">This is what “${esc(as.name)}” sees. You are still signed in as ${esc(ME.name)}.</span><button type="button" class="btn sm" id="fsback">Back to my view</button>` : ''}`, 'fdas') : '')
+    + (has('admin.drawings') && !other ? '<a class="ynote yedit" href="#/admin/forside">✏ Edit front page</a>' : '')   // floats under the eye, always open, takes no room
     + seeAs(other ? as : null, () => forsideHtml(SETTINGS?.forside));
   const go = id => { sessionStorage.setItem('fdAs', id); viewForside(); };
   if ($('#fsas')) $('#fsas').onchange = e => go(e.target.value); if ($('#fsback')) $('#fsback').onclick = e => { e.preventDefault(); go(ME.role); };
