@@ -22,19 +22,19 @@
     if (!data || !PAGE[data.kind] || !Array.isArray(data.products) || !Array.isArray(data.combined)) throw bad('This is not a design ZIP of the portal');
     const R = { changed: [], added: [], extra: [], skipped: [] }, all = db.settings.pdfKeys ??= {}, has = i => db.assemblies.some(a => a.id === i);
     const skip = (name, why) => R.skipped.push(`${String(name || '?').slice(0, 80)}: ${why}`);
-    if (data.kind === 'forside') {
+    if (data.kind === 'forside') {   // a design that holds only some fields or products (partial) leaves the rest as it is
       const look = data.look ? L.ForsideDesign.clean(data.look) : null;
       if (JSON.stringify(look) !== JSON.stringify(db.settings.forside || null)) { R.changed.push('The look of the cards (Forside designer)'); if (look) db.settings.forside = look; else delete db.settings.forside; }
       for (const p of data.products) {
         const m = db.machines.find(x => x.id === p?.id); if (!m) { skip(p?.name, 'this product is not here (perhaps in Deleted)'); continue; }
         const was = JSON.stringify(card(m)), own = String(p.photo || '');
-        try { L.editMachine(db, m.id, { ...(String(p.name) !== m.name ? { name: p.name } : {}), description: p.description || '', order: p.order, hidden: p.hidden, locked: p.locked, ...(own.startsWith('data:') ? { photo: own } : own ? {} : { photo: null }) }); } catch (e) { skip(p.name, e.message); }
+        try { L.editMachine(db, m.id, { ...(p.name !== undefined && String(p.name) !== m.name ? { name: p.name } : {}), description: p.description, order: p.order, hidden: p.hidden, locked: p.locked, ...(own.startsWith('data:') ? { photo: own } : own || p.photo === undefined ? {} : { photo: null }) }); } catch (e) { skip(p.name, e.message); }
         if (/^\/(catalog\/product-photos|uploads)\/[\w./-]+$/.test(own) && !own.includes('..')) m.photo = own;
-        const ser = String(p.series || '').trim().slice(0, 80); if (ser !== (m.series || '')) m.series = ser;
+        const ser = p.series === undefined ? m.series || '' : String(p.series || '').trim().slice(0, 80); if (ser !== (m.series || '')) m.series = ser;
         if (JSON.stringify(card(m)) !== was) R.changed.push(m.name);
       }
       const inZip = new Set(data.combined.map(k => k?.id));
-      for (const k of keys(db)) if (!inZip.has(k.id)) { R.extra.push(titleOf(k)); if (removeExtra) L.PdfKeys.removeKey(db, k.id, L.Trash, L.by); }
+      if (!data.partial) for (const k of keys(db)) if (!inZip.has(k.id)) { R.extra.push(titleOf(k)); if (removeExtra) L.PdfKeys.removeKey(db, k.id, L.Trash, L.by); }
       for (const k of data.combined) {
         const old = all[k?.id], gone = (k?.roots || []).filter(r => !has(r?.asm)); if (gone.length) { skip(titleOf(k), `drawing ${gone.map(r => String(r?.asm).replace('_', ' rev ')).join(', ')} is not here`); continue; }
         try {
