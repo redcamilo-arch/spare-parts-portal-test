@@ -445,6 +445,13 @@ window.STATIC_SITE = true;
       need(u, 'admin.parts.edit'); const l = ErrorCheck.describe(db, String(b.number || ''), b.text, !!b.force); if (!l) throw err(400, 'Write a description that is not the number');
       for (const a of l) window.BomImport.logRev(db, 'edited', a, 'Title written in Error check', u.name || u.email); save(); return { ok: true };
     }
+    /* Forside and Top level as ZIP: administrators only. dry = only tell what would change */
+    if ((m = p.match(/^\/api\/admin\/design\/(forside|top)$/)) && M === 'GET') { if (u.role !== 'admin') throw err(403, 'Only administrators can do this'); return structuredClone(window.DesignBackup.pick(db, m[1])); }
+    if (p === '/api/admin/design/import' && M === 'POST') {
+      if (u.role !== 'admin') throw err(403, 'Only administrators can do this');
+      const next = structuredClone(db), B = window.BomImport, r = window.DesignBackup.apply(next, structuredClone(b.data), { removeExtra: !!b.removeExtra }, { PdfKeys, ForsideDesign, Trash: window.Trash, editMachine: B.editMachine, setTop: B.setTop, linkAll: B.linkAll, by: u.name || u.email });
+      if (!b.dry) { db = next; save(); } return r;
+    }
     if (p === '/api/admin/pdf-keys' && M === 'GET') { need(u, 'admin.settings'); return Object.values(db.settings.pdfKeys || {}).sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })); }
     if (p === '/api/admin/pdf-keys' && M === 'POST') { need(u, 'admin.settings'); try { const k = PdfKeys.clean({ ...b, savedBy: u.name || u.email }, db.settings.pdfKeys || {}); (db.settings.pdfKeys ??= {})[k.id] = k; save(); return k; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/admin\/pdf-keys\/(\w+)\/delete$/))) { need(u, 'admin.settings', 'admin.drawings'); const r = PdfKeys.removeKey(db, m[1], window.Trash, u.name || u.email); save(); return r; }

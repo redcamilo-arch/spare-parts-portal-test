@@ -88,5 +88,5 @@
     $('#bkundo').onclick = () => modal(`<form><h3>Go back to the earlier data?</h3><p class="small">The data in this browser is exchanged with the data kept on ${esc(fdt(prev.at))}. What is here now is kept in its place, so you can change your mind.</p>
       <div class="mf"><button type="button" class="btn" data-act="close">Cancel</button><button class="btn pri">Yes, go back</button></div></form>`, () => send('/api/admin/backup/undo', {}, 'The earlier data is back.'));
   }
-  return { counts, check, open, html, bind };
+  return { counts, check, open, html, bind, openZip, b64, MIME };
 });

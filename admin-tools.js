@@ -22,6 +22,8 @@ const TOOLS = [
   ]],
   ['Products (Forside and Top level)', [
     ['prodadd', '＋ Add product', '', '[data-padd1]'],
+    ['fdbackup', '⬇ ⬆ Export / Import design (Forside)', 'The front page as a ZIP in Downloads: cards, photos, texts, order, look and combined products', '.dbk-forside'],
+    ['topbackup', '⬇ ⬆ Export / Import top levels (Top level)', 'Which drawing is the top level of every product, as a ZIP in Downloads', '.dbk-top'],
     ['prodcomb', '🧩 Combine products…', 'Opens the configurator with a new combined product', '[data-pcomb]'],
     ['proddel', '🗑 Delete product', 'With two warnings; 30 days in Deleted', '[data-pdel1]'],
     ['proddl', '⬇ Picture / ⬇ Text', 'Save the picture or the text of a product', '[data-phdl],[data-txdl]'],

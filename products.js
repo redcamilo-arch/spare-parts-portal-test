@@ -62,7 +62,7 @@ function productDelete(m, done) {
   };
   step(false);
 }
-const productBar = () => `<div class="toolbar"><button type="button" class="btn pri" data-padd1>＋ Add product</button>${has('admin.settings') ? '<button type="button" class="btn" data-pcomb title="Combine several top levels in one product">🧩 Combine products…</button>' : ''}</div>`;
+const productBar = kind => `<div class="toolbar"><button type="button" class="btn pri" data-padd1>＋ Add product</button>${has('admin.settings') ? '<button type="button" class="btn" data-pcomb title="Combine several top levels in one product">🧩 Combine products…</button>' : ''}<span class="grow"></span>${DesignBackup.bar(kind)}</div>`;
 /** saves the card of a product or of a combined product */
 async function productSave(m, body) {
   if (!m.combo) return api('/api/admin/machines/' + m.id, { body });
@@ -71,6 +71,7 @@ async function productSave(m, body) {
 /** the buttons of one page: redraw = draws that page again */
 function productButtons(redraw) {
   const done = async msg => { CATALOG = await api('/api/catalog'); await redraw(); toast(msg); };
+  DesignBackup.bind(redraw);
   $$('[data-padd1]').forEach(b => { b.onclick = () => productAdd(done); });
   const of = b => PkNav.all(true).find(m => m.id === b.closest('[data-m]').dataset.m);
   $$('[data-pcomb]').forEach(b => { b.onclick = () => { sessionStorage.setItem('pdfKey', 'new'); location.hash = '#/admin/pdfkeys'; }; });

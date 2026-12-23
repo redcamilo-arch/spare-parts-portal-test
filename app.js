@@ -2326,7 +2326,7 @@ function fileToJpeg(file, max = 1400) {
 async function adminForside(head) {
   const list = PkNav.all(true);
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>${productBar()}
+    <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>${productBar('forside')}
     <div class="fedit">${list.map(m => `<form class="fcard${m.combo ? ' combo' : ''}" data-m="${esc(m.id)}">
       <div class="fphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}
         <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}${productPhoto(m) ? '<button type="button" class="btn sm" data-phdl title="Save this picture on your computer">⬇ Picture</button>' : ''}<button type="button" class="btn sm" data-txdl title="Save name, top level and description as a text file">⬇ Text</button></div>
@@ -2361,7 +2361,7 @@ async function adminTopLevel(head) {
   const drawings = await api('/api/admin/drawings'), list = PkNav.all(true);
   const revOf = n => drawings.filter(d => d.number === n).sort((x, y) => String(y.rev).localeCompare(String(x.rev), 'en', { numeric: true }));
   $('#view').innerHTML = `<div class="card">${head}
-    <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>${productBar()}
+    <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>${productBar('top')}
     ${list.map(m => { if (m.combo) return PkNav.topCard(m, drawings, revOf); const top = drawings.find(d => d.id === m.overviewId), revs = top ? revOf(top.number) : [];
       return `<div class="topcard" data-m="${esc(m.id)}">
         <div class="tophead"><b>${esc(m.name)}</b><span class="muted small">${top ? `${esc(top.number)} · active rev <b>${esc(top.rev)}</b> · ${top.lines} lines · ${top.sheets.length} drawing page${top.sheets.length === 1 ? '' : 's'}` : 'no top level'}</span><span style="flex:1"></span>
