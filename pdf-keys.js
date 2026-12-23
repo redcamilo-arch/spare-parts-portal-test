@@ -12,11 +12,12 @@
     const key = s(b.key, 40); if (!key) throw Object.assign(new Error('The key (part number) is needed'), { status: 400 });
     const kid = /^K\w{1,24}$/.test(b.id || '') ? b.id : 'K' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     if (Object.values(all).some(k => k.id !== kid && k.key.toLowerCase() === key.toLowerCase())) throw Object.assign(new Error(`The key ${key} is already used`), { status: 400 });
+    const old = all[kid] || {}, card = {};   // the card (photo, text, place, hidden, locked) is edited in Forside: kept as it is there
+    for (const f of ['photo', 'text', 'order', 'hidden', 'locked', 'card', 'place']) if (old[f] !== undefined) card[f] = old[f];
     return {
-      id: kid, key, name: s(b.name, 80) || key, title: s(b.title, 120), edition: s(b.edition, 60),
+      ...card, id: kid, key, name: s(b.name, 80) || key, title: s(b.title, 120), edition: s(b.edition, 60),
       roots: (Array.isArray(b.roots) ? b.roots : []).map(r => ({ asm: id(r?.asm), label: s(r?.label, 80), group: s(r?.group, 80) })).filter(r => r.asm).slice(0, 20),
       products: [...new Set((Array.isArray(b.products) ? b.products : []).map(id).filter(Boolean))].slice(0, 30),
-      card: b.card !== false, place: b.place === 'end' ? 'end' : id(b.place),   // own card on the Forside: '' = first, 'end' = last, or after this product
       shared: b.shared === 'once' ? 'once' : 'repeat',   // parts lists used by several top levels: complete in every version, or printed once
       coverFrom: id(b.coverFrom), pageStyle: b.pageStyle === 'portrait' ? 'portrait' : 'landscape',
       interactive: !!b.interactive, photos: b.photos !== false, revisions: !!b.revisions, compress: ['high', 'total'].includes(b.compress) ? b.compress : 'normal',
@@ -34,7 +35,33 @@
     if (!Object.values(keys).some(k => k.key.toLowerCase() === 'sg-all')) keys.KSGall = clean({ id: 'KSGall', key: 'SG-ALL', name: 'SG all', title: 'SG all', roots: [{ asm: sg.id, label: 'SG' }, { asm: sgs.id, label: 'SGS' }], coverFrom: m?.id, interactive: true }, keys);
     return true;
   }
-  return { clean, firstKey };
+  /* the card of a combined product, edited like the card of any product (Forside, Top level) */
+  function editCard(db, kid, b) {
+    const err = (status, msg) => Object.assign(new Error(msg), { status }), k = db.settings.pdfKeys?.[kid]; if (!k) throw err(404, 'Unknown combined product');
+    if (b.name !== undefined) { const n = s(b.name, 80); if (!n) throw err(400, 'Name is required'); k.title = n; }
+    if (b.description !== undefined) k.text = s(b.description, 600);
+    if (b.order !== undefined) { k.order = Math.round(+b.order || 0); delete k.place; }
+    if (b.hidden !== undefined) { delete k.card; if (b.hidden) k.hidden = true; else delete k.hidden; }
+    if (b.locked !== undefined) { if (b.locked) k.locked = true; else delete k.locked; }
+    if (b.photo === null || b.photo === '') delete k.photo;
+    else if (b.photo !== undefined) {
+      if (typeof b.photo !== 'string' || b.photo.length > 2200000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(b.photo)) throw err(400, 'Photo must be a JPEG/PNG/WebP under ~1.5 MB');
+      k.photo = b.photo;
+    }
+    if (b.top !== undefined) {   // another revision as top level of one version; ticks and page order follow
+      const r = k.roots[b.top?.n], to = String(b.top?.asm || ''); if (!r) throw err(404, 'Unknown version');
+      if (!db.assemblies.some(a => a.id === to)) throw err(404, 'Unknown drawing');
+      if (k.roots.some(x => x !== r && x.asm === to)) throw err(409, 'This drawing is already a version of this product');
+      const from = r.asm; r.asm = to; if (k.layout) k.layout = k.layout.map(x => ({ ...x, key: x.key.split(from).join(to) }));
+    }
+    return k;
+  }
+  /* to the bin (30 days); the products, drawings and parts lists it combines are not touched */
+  function removeKey(db, kid, Trash, by) {
+    const k = db.settings.pdfKeys?.[kid]; if (!k) throw Object.assign(new Error('Unknown combined product'), { status: 404 });
+    Trash.add(db, 'pdfkey', k.title || k.name, { key: k }, by); delete db.settings.pdfKeys[kid]; return { ok: true };
+  }
+  return { clean, firstKey, editCard, removeKey };
 });
 
 if (typeof window !== 'undefined') {
@@ -106,22 +133,37 @@ if (typeof window !== 'undefined') {
   };
 
   /* ---- the way through the portal: Forside card of the key → page to choose the version → its top level ---- */
-  const KEYS = () => Object.values(SETTINGS?.pdfKeys || {}), titleOf = k => k.title || k.name;
+  const KEYS = () => Object.values(SETTINGS?.pdfKeys || {}), titleOf = k => k.title || k.name, hid = k => !!k.hidden || k.card === false;
   const nodes = () => new Map(CATALOG.flatMap(m => [...(m.assemblies || []), ...(m.overview ? [{ ...m.overview, linked: true }] : [])]).map(x => [x.id, x]));
   window.PkNav = {
-    withCards(list) {
-      sessionStorage.removeItem('pkSet'); const out = list.slice(), first = [];
-      for (const k of KEYS().filter(k => k.card !== false && k.roots?.length).sort((a, b) => titleOf(a).localeCompare(titleOf(b), 'en', { numeric: true }))) {
+    /* products and combined products together, in the order of the front page; combined ones are edited like any product */
+    all(every = false) {
+      const list = productsSorted(true);
+      const cards = KEYS().filter(k => k.roots?.length).map(k => {
         const src = [k.coverFrom, ...(k.products || [])].map(i => CATALOG.find(m => m.id === i)).find(m => m && productPhoto(m)) || CATALOG.find(m => k.roots.some(r => m.overviewId === r.asm) && productPhoto(m)) || CATALOG.find(m => k.roots.some(r => (m.assemblyIds || []).includes(r.asm)) && productPhoto(m));
-        const card = { id: k.id, name: titleOf(k), series: k.roots.length > 1 ? `${k.roots.length} versions` : '', description: k.roots.map(r => r.label).filter(Boolean).join(' · '), photo: src && productPhoto(src) }, at = out.findIndex(m => m.id === k.place);
-        if (k.place === 'end') out.push(card); else if (at >= 0) out.splice(at + 1, 0, card); else first.push(card);
-      }
-      return [...first, ...out];
+        const after = list.find(m => m.id === k.place), order = Number.isFinite(k.order) ? k.order : k.place === 'end' ? 1e9 : after ? (after.order || 0) + 0.5 : -1;
+        return { id: k.id, combo: true, key: k.key, roots: k.roots, name: titleOf(k), series: k.roots.length > 1 ? `${k.roots.length} versions` : '', description: k.text ?? k.roots.map(r => r.label).filter(Boolean).join(' · '), photo: k.photo || null, fallback: src ? productPhoto(src) : null, order, hidden: hid(k), locked: !!k.locked };
+      });
+      return [...list, ...cards].filter(m => every || !m.hidden).sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
+    },
+    badge: m => `<span class="badge b-info" title="Made in the PDF configurator from several top levels">🧩 Combined product · ${esc(m.key)}</span>`,
+    /* Administration › Top level: one table of revisions for every version */
+    topCard(m, drawings, revOf) {
+      return `<div class="topcard combo" data-m="${esc(m.id)}"><div class="tophead"><b>${esc(m.name)}</b>${this.badge(m)}<span style="flex:1"></span><a class="btn sm" href="#/admin/pdfkeys" data-goconf>🧩 Configurator ›</a><button type="button" class="btn sm bad" data-pdel1>🗑 Delete product…</button></div>
+        ${m.roots.map((r, n) => { const top = drawings.find(d => d.id === r.asm), revs = top ? revOf(top.number) : [];
+          return `<div class="small" style="margin-top:10px"><b>${n + 1} · ${esc(r.label || top?.title || r.asm)}</b> <span class="muted">${top ? `${esc(top.number)} · active rev <b>${esc(top.rev)}</b>` : 'the drawing was not found'}</span></div>
+          <table class="toptab"><thead><tr><th></th><th>Rev.</th><th>Title</th><th class="num">Lines</th><th class="num">Pages</th><th></th></tr></thead><tbody>${revs.map(d => `<tr class="${d.id === r.asm ? 'active' : ''}"><td>${d.id === r.asm ? '<span class="star" title="Active top level">★</span>' : ''}</td><td><b>${esc(d.rev)}</b></td><td><a href="#/catalog/${esc(d.id)}?set=${esc(m.id)}.${n}">${esc(d.title)}</a></td><td class="num">${d.lines}</td><td class="num">${d.sheets.length}</td>
+            <td class="nowrap">${d.id === r.asm ? '<span class="muted small">active</span>' : `<button class="btn sm" data-combotop="${n}" data-asm="${esc(d.id)}">★ Make top</button>`} <button class="btn sm" data-editbom="${esc(d.id)}">✏ BOM</button> <button class="btn sm" data-editdwg="${esc(d.id)}">🖼 Drawing</button></td></tr>`).join('')}</tbody></table>`; }).join('')}</div>`;
+    },
+    async setTop(btn, drawings, reload) {
+      const m = this.all(true).find(x => x.id === btn.closest('[data-m]').dataset.m), n = +btn.dataset.combotop, d = drawings.find(x => x.id === btn.dataset.asm);
+      if (!confirm(`Use ${d.number} rev ${d.rev} as the top level of “${m.roots[n].label || d.title}” in “${m.name}”? The single products are not changed.`)) return;
+      try { await productSave(m, { top: { n, asm: d.id } }); reload(`${d.number} rev ${d.rev} is now used in ${m.name}`); } catch (er) { toast(er.message); }
     },
     /* is this drawing part of the version that was chosen? → its structure and the way back */
     context(id) {
-      const q = location.hash.match(/[?&]set=(\w+)\.(\d+)/); if (q) sessionStorage.setItem('pkSet', `${q[1]}.${q[2]}`);
-      const [kid, n] = (sessionStorage.getItem('pkSet') || '').split('.'), k = SETTINGS?.pdfKeys?.[kid], r = k?.roots[+n]; if (!r) return null;
+      const no = k => !has('admin.drawings') && (k.locked || hid(k)), q = location.hash.match(/[?&]set=(\w+)\.(\d+)/); if (q) sessionStorage.setItem('pkSet', `${q[1]}.${q[2]}`);
+      const [kid, n] = (sessionStorage.getItem('pkSet') || '').split('.'), k = SETTINGS?.pdfKeys?.[kid], r = k?.roots[+n]; if (!r || no(k)) return null;
       const all = nodes(), got = new Map(), walk = i => { const x = all.get(i); if (!x || got.has(i)) return; got.set(i, { ...x, linked: true }); (x.children || []).forEach(walk); };
       walk(r.asm); if (!got.has(id)) return null;
       return { m: { id: k.id, name: titleOf(k), overviewId: r.asm, overview: got.get(r.asm), assemblies: [...got.values()] },
@@ -129,6 +171,10 @@ if (typeof window !== 'undefined') {
     },
     async view(kid) {
       const k = SETTINGS.pdfKeys[kid], here = location.hash, L = (i, n) => `#/catalog/${esc(i)}?set=${kid}.${n}`;
+      if (!has('admin.drawings')) {
+        if (hid(k)) return location.replace('#/catalog');
+        if (k.locked) { const D = ForsideDesign.get(SETTINGS?.forside); $('#view').innerHTML = `<div class="card plockpage"><h2>🔒 ${esc(titleOf(k))}</h2><p class="muted">${esc(D.locked.note || 'This product is locked.')}</p><a class="btn" href="#/catalog">‹ All products</a></div>`; return; }
+      }
       if (k.roots.length === 1) return location.replace(L(k.roots[0].asm, 0));
       const asm = await Promise.all(k.roots.map(r => api('/api/assemblies/' + r.asm).catch(() => null))); if (location.hash !== here) return;
       $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a><h2>${esc(titleOf(k))}</h2><span class="muted">Choose your version</span><span style="flex:1"></span>${has('catalog.makepdf') ? '<button class="btn pri" id="pkvpdf" title="One PDF with all versions, one after the other, as set in the PDF configurator">🖨 Print combined PDF</button>' : ''}</div>
@@ -144,7 +190,7 @@ if (typeof window !== 'undefined') {
   window.adminPdfConfigurator = async function (head) {
     const [keys, drawings] = await Promise.all([api('/api/admin/pdf-keys'), api('/api/admin/drawings')]);
     let sel = sessionStorage.getItem('pdfKey'); if (sel !== 'new' && !keys.some(k => k.id === sel)) sel = keys[0]?.id || 'new';
-    const blank = { id: '', key: '', name: '', title: '', edition: '', roots: [], products: [], coverFrom: '', card: true, place: '', shared: 'repeat', pageStyle: 'landscape', interactive: false, photos: true, revisions: false, compress: 'normal', layout: null };
+    const blank = { id: '', key: '', name: '', title: '', edition: '', roots: [], products: [], coverFrom: '', shared: 'repeat', pageStyle: 'landscape', interactive: false, photos: true, revisions: false, compress: 'normal', layout: null };
     let k = JSON.parse(JSON.stringify(keys.find(x => x.id === sel) || blank)), plan = null, dirty = false;
     const dw = new Map(drawings.map(d => [d.id, d])), prods = productsSorted(true);
     const dname = i => { const d = dw.get(i); return d ? `${d.number} rev ${d.rev} · ${d.title}` : `${i} (not found)`; };
@@ -156,7 +202,7 @@ if (typeof window !== 'undefined') {
     const render = () => {
       $('#pke').innerHTML = `
         <div class="pkrow"><label>Key (part number)<input data-f="key" value="${esc(k.key)}" maxlength="40" placeholder="40xxxxxxx"></label><label>Name<input data-f="name" value="${esc(k.name)}" maxlength="80" placeholder="SG / SGS complete"></label></div>
-        <div class="pkrow"><label>Title printed in the PDF<input data-f="title" value="${esc(k.title)}" maxlength="120" placeholder="(the name)"></label><label>Edition<input data-f="edition" value="${esc(k.edition)}" maxlength="60" placeholder="2026-12"></label></div>
+        <div class="pkrow"><label>Title on the card and in the PDF<input data-f="title" value="${esc(k.title)}" maxlength="120" placeholder="(the name)"></label><label>Edition<input data-f="edition" value="${esc(k.edition)}" maxlength="60" placeholder="2026-12"></label></div>
         <h4>1 · Top-level BOMs in this PDF <span class="muted small">(in this order)</span></h4>
         <div class="pkroots">${k.roots.map((r, i) => `<div class="pkroot"><span class="pkn">${i + 1}</span><span class="grow">${esc(dname(r.asm))}</span><input data-rg="${i}" value="${esc(r.group || '')}" placeholder="group (optional)" maxlength="80" list="pkgroups" class="pkg"><input data-rl="${i}" value="${esc(r.label)}" placeholder="label, e.g. SG basic (mechanical)" maxlength="80"><button class="btn sm" data-rmv="${i},-1" ${i ? '' : 'disabled'}>↑</button><button class="btn sm" data-rmv="${i},1" ${i < k.roots.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm" data-rdel="${i}">✖</button></div>`).join('') || '<p class="muted small">No top level yet — add one below.</p>'}</div>
         <datalist id="pkgroups">${[...new Set(k.roots.map(r => r.group).filter(Boolean))].map(g => `<option value="${esc(g)}">`).join('')}</datalist>
@@ -164,8 +210,7 @@ if (typeof window !== 'undefined') {
         <label class="pkshare">Drawings used by several top levels <select data-f="shared"><option value="repeat">Repeat in every version — one complete part list after the other</option><option value="once" ${k.shared === 'once' ? 'selected' : ''}>Print once — fewer pages on paper</option></select></label>
         <div class="row">${asmPicker(drawings, '', 'pkadd')}<button class="btn" id="pkaddb">＋ Add top level</button></div>
         <h4>2 · Forside</h4>
-        <div class="row"><label class="chk"><input type="checkbox" data-c="card" ${k.card !== false ? 'checked' : ''}> <b>Own card on the front page</b></label><label class="pkshare">Place <select data-f="place"><option value="">First</option><option value="end" ${k.place === 'end' ? 'selected' : ''}>Last</option>${prods.map(m => `<option value="${m.id}" ${k.place === m.id ? 'selected' : ''}>After ${esc(m.name)}</option>`).join('')}</select></label>${k.id && k.roots.length ? `<a class="btn sm" href="#/product/${k.id}">Open ›</a>` : ''}</div>
-        <p class="small muted">The card leads to a page like an index, where the customer chooses the version (one for every top level of step 1); the version leads to its top level. The photo comes from the product chosen in step 3.</p>
+        <p class="small muted">After Save it is a product like any other: photo, name, text, place, hide, lock and delete are in <a href="#/admin/forside">🏠 Forside</a>, the revisions in <a href="#/admin/top">★ Top level</a>, the look of the cards in <a href="#/admin/fdesign">🖌 Forside designer</a>. Its card leads to a page like an index, where the customer chooses the version. ${k.id && k.roots.length ? `<a href="#/product/${k.id}"><b>Open it ›</b></a>` : ''}</p>
         <p class="small">Also put the PDF tab on these product cards:</p>
         <div class="pkprods">${prods.map(m => `<label class="chk"><input type="checkbox" data-pp="${m.id}" ${k.products.includes(m.id) ? 'checked' : ''}> ${esc(m.name)}</label>`).join('')}</div>
         <h4>3 · PDF</h4>
@@ -228,7 +273,7 @@ if (typeof window !== 'undefined') {
         if (!plan) plan = await catalogPlanKey(k.id); else PDF_STYLE = k.pageStyle;
         createKeyPdf(k.id, { plan: { ...plan, rows: plan.rows.map(r => ({ ...r })) }, print: b.id === 'pkprint' });
       }
-      else if (b.id === 'pkdel') { if (!confirm(`Delete the PDF key ${k.key}? The drawings and products are not touched.`)) return; await api(`/api/admin/pdf-keys/${k.id}/delete`, { body: {} }); sessionStorage.removeItem('pdfKey'); const x = { ...(SETTINGS?.pdfKeys || {}) }; delete x[k.id]; SETTINGS = { ...SETTINGS, pdfKeys: x }; toast('Deleted'); adminPdfConfigurator(head); }
+      else if (b.id === 'pkdel') { if (!confirm(`Delete the PDF key ${k.key} and its card on the front page? The drawings and products are not touched. You can restore it for 30 days in Deleted.`)) return; await api(`/api/admin/pdf-keys/${k.id}/delete`, { body: {} }); sessionStorage.removeItem('pdfKey'); const x = { ...(SETTINGS?.pdfKeys || {}) }; delete x[k.id]; SETTINGS = { ...SETTINGS, pdfKeys: x }; toast('Deleted'); adminPdfConfigurator(head); }
     };
     $$('.pkitem').forEach(b => b.onclick = () => { if (dirty && !confirm('Leave without saving?')) return; sessionStorage.setItem('pdfKey', b.dataset.k); adminPdfConfigurator(head); });
     render();

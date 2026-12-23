@@ -170,8 +170,8 @@ async function viewCatalog(asmId, pos, sheetIdx) {
   if (!asmId) asmId = (CATALOG.find(m => m.overviewId) || CATALOG[0]).overviewId;
   const a = CUR_ASM = await api('/api/assemblies/' + asmId); asmId = a.id;
   const mine = CATALOG.filter(m => m.overviewId && (m.overviewId === a.id || (m.assemblyIds || []).includes(a.id)));
-  if (!has('admin.drawings') && mine.length && mine.every(m => m.locked)) { const D = ForsideDesign.get(SETTINGS?.forside); $('#view').innerHTML = `<div class="card plockpage"><h2>🔒 ${esc(mine[0].name)}</h2><p class="muted">${esc(D.locked.note || 'This product is locked.')}</p><a class="btn" href="#/catalog">‹ All products</a></div>`; return; }
-  const set = PkNav.context(a.id);   // opened through a PDF key (PDF configurator): show the structure of the chosen version
+  const set = PkNav.context(a.id);   // opened through a combined product: show the structure of the chosen version
+  if (!set && !has('admin.drawings') && mine.length && mine.every(m => m.locked)) { const D = ForsideDesign.get(SETTINGS?.forside); $('#view').innerHTML = `<div class="card plockpage"><h2>🔒 ${esc(mine[0].name)}</h2><p class="muted">${esc(D.locked.note || 'This product is locked.')}</p><a class="btn" href="#/catalog">‹ All products</a></div>`; return; }
   const tree = set ? `<div class="ptree">${buildTree(set.m, asmId)}</div>` : (mine.length ? mine : CATALOG.filter(m => m.overviewId)).map(m => `<div class="ptree">${myMachines.has(m.id) ? '<div class="mine">● my machine</div>' : ''}${buildTree(m, asmId)}</div>`).join('');
   const m = CATALOG.find(x => x.id === a.machineId);
   const staff = isStaff(), buy = has('order.create');
@@ -2246,7 +2246,7 @@ function showBomCompare(j) {
 /* ---------------- Recycle bin (Administration › Deleted) ---------------- */
 async function adminTrash(head) {
   const list = await api('/api/admin/trash');
-  const kind = { assembly: 'Drawing (whole revision)', sheet: 'Drawing page', picture: 'Part picture', product: 'Product (card)' };
+  const kind = { assembly: 'Drawing (whole revision)', sheet: 'Drawing page', picture: 'Part picture', product: 'Product (card)', pdfkey: 'Combined product (configurator)' };
   const when = d => new Date(d).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">Deleted products, drawings, drawing pages and part pictures are kept here for 30 days. <b>Restore</b> puts them back exactly where they were; after 30 days they are removed for good.</p>
@@ -2257,7 +2257,7 @@ async function adminTrash(head) {
       <td class="nowrap"><button class="btn pri" data-tr="${e.tid}">↺ Restore</button> <button class="btn" data-tdel="${e.tid}" title="Delete for good now">✖</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="padding:20px 0">The bin is empty.</p>'}</div>`;
   $('#view').onclick = async e => {
     const r = e.target.closest('[data-tr]'), d = e.target.closest('[data-tdel]');
-    if (r) { try { const x = await api(`/api/admin/trash/${r.dataset.tr}/restore`, { body: {} }); CATALOG = await api('/api/catalog'); toast('Restored: ' + x.restored); } catch (er) { toast(er.message); } adminTrash(head); }
+    if (r) { try { const x = await api(`/api/admin/trash/${r.dataset.tr}/restore`, { body: {} }); CATALOG = await api('/api/catalog'); SETTINGS = (await api('/api/me')).settings; toast('Restored: ' + x.restored); } catch (er) { toast(er.message); } adminTrash(head); }
     if (d) { if (!confirm('Delete this for good? It cannot be restored afterwards.')) return; try { await api(`/api/admin/trash/${d.dataset.tdel}/delete`, { body: {} }); toast('Deleted for good'); } catch (er) { toast(er.message); } adminTrash(head); }
   };
 }
@@ -2265,7 +2265,7 @@ async function adminTrash(head) {
 /* =========================================================
    FORSIDE (front page) — one card per product with a real photo; click opens its top level
    ========================================================= */
-const productPhoto = m => m.photo || m.overview?.image || null;
+const productPhoto = m => m.photo || m.overview?.image || m.fallback || null;
 function productsSorted(all = false) {
   return CATALOG.filter(m => all || !m.hidden).slice().sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
 }
@@ -2279,7 +2279,7 @@ function forsideCards(list, cfg, asCustomer = !has('admin.drawings')) {   // the
 }
 const forsideAttrs = cfg => { const D = ForsideDesign.get(cfg); return `class="forside${D.shadow ? '' : ' noshadow'}" style="${ForsideDesign.vars(cfg)}"`; };
 async function viewForside() {
-  const list = PkNav.withCards(productsSorted(has('admin.drawings')));
+  sessionStorage.removeItem('pkSet'); const list = PkNav.all(has('admin.drawings'));   // products and combined products
   $('#view').innerHTML = `<div ${forsideAttrs(SETTINGS?.forside)}>
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
       ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
@@ -2324,19 +2324,19 @@ function fileToJpeg(file, max = 1400) {
 
 /* Administration › Forside — edit the product cards */
 async function adminForside(head) {
-  const list = productsSorted(true);
+  const list = PkNav.all(true);
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">The front page shows one card per product: photo, name and description. Clicking the card opens the product's top level. <a href="#/catalog">Open the front page ›</a></p>${productBar()}
-    <div class="fedit">${list.map(m => `<form class="fcard" data-m="${esc(m.id)}">
+    <div class="fedit">${list.map(m => `<form class="fcard${m.combo ? ' combo' : ''}" data-m="${esc(m.id)}">
       <div class="fphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="">` : '<span class="pnone">⚙</span>'}
         <div class="row"><label class="btn sm">📷 ${m.photo ? 'Change' : 'Add'} photo<input type="file" accept="image/*" data-photo hidden></label>${m.photo ? '<button type="button" class="btn sm" data-nophoto>✖ Remove</button>' : ''}${productPhoto(m) ? '<button type="button" class="btn sm" data-phdl title="Save this picture on your computer">⬇ Picture</button>' : ''}<button type="button" class="btn sm" data-txdl title="Save name, top level and description as a text file">⬇ Text</button></div>
-        ${!m.photo && m.overview?.image ? '<div class="small muted">Showing the top-level part picture until a photo is added</div>' : ''}</div>
-      <div class="ffields">
+        ${!m.photo && m.overview?.image ? '<div class="small muted">Showing the top-level part picture until a photo is added</div>' : ''}${!m.photo && m.fallback ? '<div class="small muted">Showing the photo of one of its products until an own photo is added</div>' : ''}</div>
+      <div class="ffields">${m.combo ? `<div>${PkNav.badge(m)}</div>` : ''}
         <label>Name <input name="name" value="${esc(m.name)}" required maxlength="80"></label>
         <label>Description (shown under the photo) <textarea name="description" rows="3" maxlength="600">${esc(m.description || '')}</textarea></label>
         <div class="row"><span class="nowrap"><button type="button" class="btn sm" data-fmv="-1" title="Move earlier on the front page" ${list.indexOf(m) ? '' : 'disabled'}>↑</button><button type="button" class="btn sm" data-fmv="1" title="Move later on the front page" ${list.indexOf(m) < list.length - 1 ? '' : 'disabled'}>↓</button></span> <span class="small muted">place ${list.indexOf(m) + 1} of ${list.length}</span><input name="order" type="hidden" value="${m.order || 0}">
           <label class="chk"><input type="checkbox" name="hidden" ${m.hidden ? 'checked' : ''}> Hidden for customers</label> <label class="chk" title="Customers see the card but can not open the product"><input type="checkbox" name="locked" ${m.locked ? 'checked' : ''}> 🔒 Locked for customers</label></div>
-        <div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : 'not chosen yet'}</b> · <a href="#/admin/top" data-gotop>${m.overview ? 'change' : '★ choose'} ›</a></div>
+        ${m.combo ? `<div class="small muted">Versions: <b>${m.roots.map(r => esc(r.label || r.asm.replace('_', ' rev '))).join(' + ')}</b> · <a href="#/admin/top" data-gotop>top levels ›</a> · <a href="#/admin/pdfkeys" data-goconf>🧩 configurator ›</a></div>` : `<div class="small muted">Top level: <b>${m.overview ? `${esc(m.overview.number)} rev ${esc(m.overview.rev)} · ${esc(m.overview.title)}` : 'not chosen yet'}</b> · <a href="#/admin/top" data-gotop>${m.overview ? 'change' : '★ choose'} ›</a></div>`}
         <div class="row"><button class="btn pri">Save</button><span class="grow"></span><button type="button" class="btn bad" data-pdel1>🗑 Delete product…</button></div></div></form>`).join('')}</div></div>`;
   const reload = async msg => { CATALOG = await api('/api/catalog'); if (msg) toast(msg); adminForside(head); };
   productButtons(() => adminForside(head));
@@ -2344,25 +2344,25 @@ async function adminForside(head) {
   $$('[data-fmv]').forEach(btn => btn.onclick = async () => {
     const i = list.findIndex(m => m.id === btn.closest('.fcard').dataset.m), j = i + +btn.dataset.fmv; if (j < 0 || j >= list.length) return;
     const ord = list.slice(); [ord[i], ord[j]] = [ord[j], ord[i]];
-    try { for (const [k, m] of ord.entries()) if ((m.order || 0) !== (k + 1) * 10) await api('/api/admin/machines/' + m.id, { body: { order: (k + 1) * 10 } }); reload(); } catch (er) { toast(er.message); }
+    try { for (const [k, m] of ord.entries()) if ((m.order || 0) !== (k + 1) * 10) await productSave(m, { order: (k + 1) * 10 }); reload(); } catch (er) { toast(er.message); }
   });
   $$('.fcard').forEach(f => {
-    const id = f.dataset.m;
+    const m = list.find(x => x.id === f.dataset.m);
     f.onsubmit = async e => { e.preventDefault(); const d = new FormData(f);
-      try { await api('/api/admin/machines/' + id, { body: { name: d.get('name'), description: d.get('description'), order: +d.get('order') || 0, hidden: !!d.get('hidden'), locked: !!d.get('locked') } }); reload('Saved'); } catch (er) { toast(er.message); } };
+      try { await productSave(m, { name: d.get('name'), description: d.get('description'), ...(m.combo ? {} : { order: +d.get('order') || 0 }), hidden: !!d.get('hidden'), locked: !!d.get('locked') }); reload('Saved'); } catch (er) { toast(er.message); } };
     $('[data-photo]', f).onchange = async e => { const file = e.target.files[0]; if (!file) return;
-      try { await api('/api/admin/machines/' + id, { body: { photo: await fileToJpeg(file) } }); reload('Photo saved'); } catch (er) { toast(er.message); } };
-    const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await api('/api/admin/machines/' + id, { body: { photo: null } }); reload('Photo removed'); };
+      try { await productSave(m, { photo: await fileToJpeg(file) }); reload('Photo saved'); } catch (er) { toast(er.message); } };
+    const rm = $('[data-nophoto]', f); if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; await productSave(m, { photo: null }); reload('Photo removed'); };
   });
 }
 
 /* Administration › Top level — which revision is the top of each product, upload a new top revision */
 async function adminTopLevel(head) {
-  const drawings = await api('/api/admin/drawings'), list = productsSorted(true);
+  const drawings = await api('/api/admin/drawings'), list = PkNav.all(true);
   const revOf = n => drawings.filter(d => d.number === n).sort((x, y) => String(y.rev).localeCompare(String(x.rev), 'en', { numeric: true }));
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">Each product has one active top level (★). Older revisions stay available. Upload a new top revision as Excel/CSV named <code>&lt;number&gt;_&lt;rev&gt;</code> (for example <code>1010032931_009.xlsx</code>); <code>_top_</code> in the name is optional.</p>${productBar()}
-    ${list.map(m => { const top = drawings.find(d => d.id === m.overviewId), revs = top ? revOf(top.number) : [];
+    ${list.map(m => { if (m.combo) return PkNav.topCard(m, drawings, revOf); const top = drawings.find(d => d.id === m.overviewId), revs = top ? revOf(top.number) : [];
       return `<div class="topcard" data-m="${esc(m.id)}">
         <div class="tophead"><b>${esc(m.name)}</b><span class="muted small">${top ? `${esc(top.number)} · active rev <b>${esc(top.rev)}</b> · ${top.lines} lines · ${top.sheets.length} drawing page${top.sheets.length === 1 ? '' : 's'}` : 'no top level'}</span><span style="flex:1"></span>
           <label class="btn sm pri">⬆ Upload top revision (Excel/CSV)<input type="file" accept=".xlsx,.csv" data-topfile hidden></label><button type="button" class="btn sm bad" data-pdel1>🗑 Delete product…</button></div>
@@ -2379,6 +2379,7 @@ async function adminTopLevel(head) {
     if (!confirm(`Make ${d.number} rev ${d.rev} the top level of “${CATALOG.find(x => x.id === mid).name}”?`)) return;
     try { await api(`/api/admin/machines/${mid}/top`, { body: { assemblyId: aid } }); reload(`${d.number} rev ${d.rev} is now the top level`); } catch (er) { toast(er.message); } };
   $('#view').onclick = e => {
+    const c = e.target.closest('[data-combotop]'); if (c) return PkNav.setTop(c, drawings, reload);
     const t = e.target.closest('[data-maketop]'); if (t) return makeTop(t.closest('.topcard').dataset.m, t.dataset.maketop);
     const s = e.target.closest('[data-maketopsel]'); if (s) return makeTop(s.dataset.maketopsel, $('#othertop-' + s.dataset.maketopsel).value);
     const b = e.target.closest('[data-editbom]'); if (b) { sessionStorage.setItem('bomEdit', b.dataset.editbom); location.hash = '#/admin/bomed'; }
@@ -3128,7 +3129,7 @@ async function adminForsideDesign(head) {
     ['Locked product (customers see it, can not open it)', [R('locked.opacity', 'Visible', 10, 100, '%', 5), C('locked.gray', 'Black and white'), R('locked.blur', 'Blur', 0, 12), C('locked.icon', 'Padlock on the photo'), T('locked.label', 'Label'), T('locked.note', 'Text under the name')]],
   ];
   const getK = k => k.split('.').reduce((o, x) => o?.[x], cfg), setK = (k, v) => { const p = k.split('.'); if (p.length > 1) cfg[p[0]][p[1]] = v; else cfg[k] = v; };
-  const list = productsSorted(true), ex = list.find(m => productPhoto(m)) || list[0];
+  const list = PkNav.all(true), ex = list.find(m => productPhoto(m)) || list[0];
   const sample = ex ? [{ ...ex, hidden: false, locked: false }, { ...ex, hidden: true, locked: false }, { ...ex, hidden: false, locked: true }] : [];
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">How the product cards of the front page look. The preview on the right changes while you move the sliders; customers see it after <b>Save</b>. To hide or lock a product: tick it in <a href="#/admin/forside">🏠 Forside</a>.</p>

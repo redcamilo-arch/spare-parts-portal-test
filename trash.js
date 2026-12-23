@@ -46,7 +46,7 @@
     return (db.trash || []).slice().reverse().map(e => ({
       tid: e.tid, type: e.type, label: e.label, at: e.at, by: e.by,
       expires: new Date(Date.parse(e.at) + KEEP_DAYS * DAY).toISOString(),
-      preview: e.type === 'product' ? e.data.machine.photo || null : e.type === 'picture' ? e.data.image : e.type === 'sheet' ? e.data.sheet?.image : e.data.assembly?.sheets?.[0]?.image || null,
+      preview: e.type === 'pdfkey' ? e.data.key.photo || null : e.type === 'product' ? e.data.machine.photo || null : e.type === 'picture' ? e.data.image : e.type === 'sheet' ? e.data.sheet?.image : e.data.assembly?.sheets?.[0]?.image || null,
       pages: e.type === 'assembly' ? (e.data.assembly?.sheets || []).length : undefined,
       lines: e.type === 'assembly' ? (e.data.assembly?.items || []).length : undefined
     }));
@@ -69,6 +69,9 @@
       const m = d.machine; if (db.machines.some(x => x.id === m.id)) fail('This product exists again');
       if (m.overviewId && (!db.assemblies.some(a => a.id === m.overviewId) || db.machines.some(x => x.overviewId === m.overviewId))) m.overviewId = null;   // its top level is gone or belongs to another product now
       db.machines.push(m);
+    } else if (e.type === 'pdfkey') {
+      const k = d.key, all = db.settings.pdfKeys ??= {}; if (all[k.id] || Object.values(all).some(x => x.key.toLowerCase() === k.key.toLowerCase())) fail(`The key ${k.key} exists again — delete or rename that one first`);
+      all[k.id] = k;
     } else if (e.type === 'sheet') {
       const a = db.assemblies.find(a => a.id === d.assemblyId);
       if (!a) fail(`Drawing ${d.assemblyId.replace('_', ' rev ')} no longer exists — restore it first`);
@@ -92,7 +95,7 @@
   }
 
   // image paths an entry holds (the server deletes these files on purge)
-  const files = e => e.type === 'product' ? [e.data.machine.photo, e.data.machine.cover, e.data.machine.back].filter(Boolean) : e.type === 'assembly' ? (e.data.assembly.sheets || []).map(s => s.image) : e.type === 'sheet' ? [e.data.sheet.image] : [e.data.image];
+  const files = e => e.type === 'pdfkey' ? [] : e.type === 'product' ? [e.data.machine.photo, e.data.machine.cover, e.data.machine.back].filter(Boolean) : e.type === 'assembly' ? (e.data.assembly.sheets || []).map(s => s.image) : e.type === 'sheet' ? [e.data.sheet.image] : [e.data.image];
 
   return { KEEP_DAYS, add, removeProduct, purge, list, restore, remove, files };
 });

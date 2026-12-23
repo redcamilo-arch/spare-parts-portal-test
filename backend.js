@@ -447,7 +447,8 @@ window.STATIC_SITE = true;
     }
     if (p === '/api/admin/pdf-keys' && M === 'GET') { need(u, 'admin.settings'); return Object.values(db.settings.pdfKeys || {}).sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })); }
     if (p === '/api/admin/pdf-keys' && M === 'POST') { need(u, 'admin.settings'); try { const k = PdfKeys.clean({ ...b, savedBy: u.name || u.email }, db.settings.pdfKeys || {}); (db.settings.pdfKeys ??= {})[k.id] = k; save(); return k; } catch (e) { throw err(e.status || 400, e.message); } }
-    if ((m = p.match(/^\/api\/admin\/pdf-keys\/(\w+)\/delete$/))) { need(u, 'admin.settings'); if (db.settings.pdfKeys) delete db.settings.pdfKeys[m[1]]; save(); return { ok: true }; }
+    if ((m = p.match(/^\/api\/admin\/pdf-keys\/(\w+)\/delete$/))) { need(u, 'admin.settings', 'admin.drawings'); const r = PdfKeys.removeKey(db, m[1], window.Trash, u.name || u.email); save(); return r; }
+    if ((m = p.match(/^\/api\/admin\/pdf-keys\/(\w+)\/card$/)) && M === 'POST') { need(u, 'admin.drawings'); try { const k = PdfKeys.editCard(db, m[1], b); save(); return k; } catch (e) { throw err(e.status || 400, e.message); } }
     if ((m = p.match(/^\/api\/pdf-keys\/(\w+)$/))) { need(u, 'catalog.makepdf', 'admin.settings'); const k = db.settings.pdfKeys?.[m[1]]; if (!k) throw err(404, 'Unknown PDF key'); const mc = db.machines.find(x => x.id === k.coverFrom);
       return { ...k, cover: mc?.cover ? img(mc.cover) : null, back: mc?.back ? img(mc.back) : null, interactivePdf: InteractivePdf.clean(db.settings.interactivePdf), design: db.settings.catalogDesign || null, designs: db.settings.drawingDesigns || {}, watermark: db.settings.watermark ? img(db.settings.watermark) : null }; }
     if ((m = p.match(/^\/api\/admin\/data-sheet\/(\w+)$/))) { const t = DataSheet.TABLES[m[1]]; if (!t) throw err(404, 'Unknown table'); need(u, ...t[1]); return DataSheet.rows(db, m[1]); }

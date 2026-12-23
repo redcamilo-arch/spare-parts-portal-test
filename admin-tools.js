@@ -22,6 +22,7 @@ const TOOLS = [
   ]],
   ['Products (Forside and Top level)', [
     ['prodadd', '＋ Add product', '', '[data-padd1]'],
+    ['prodcomb', '🧩 Combine products…', 'Opens the configurator with a new combined product', '[data-pcomb]'],
     ['proddel', '🗑 Delete product', 'With two warnings; 30 days in Deleted', '[data-pdel1]'],
     ['proddl', '⬇ Picture / ⬇ Text', 'Save the picture or the text of a product', '[data-phdl],[data-txdl]'],
   ]],

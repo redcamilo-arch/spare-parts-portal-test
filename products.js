@@ -51,22 +51,30 @@ function productDelete(m, done) {
     $('#modal').close();
     modal(`<form><div class="mh">${second ? '⚠⚠ Second warning' : '⚠ First warning'} — delete product</div><div class="mb">${second
       ? `<p class="pwarn">Are you really sure that you want to delete ${name}?</p><p>It disappears from the front page for everybody. You can bring it back for 30 days in Administration › 🗑 Deleted; after that it is gone for good.</p>`
+      : m.combo ? `<p>You are about to delete the combined product ${name}.</p><ul><li>Deleted: its card, and its page order and PDF settings in the configurator.</li><li>Not deleted: the products it combines, drawings, parts lists and parts.</li></ul><p class="muted small">Only want to take it away for a while? Use “Hidden for customers” instead.</p>`
       : `<p>You are about to delete the product ${name}${o ? ` (top level ${esc(o.number)} rev ${esc(o.rev)})` : ''}.</p><ul><li>Deleted: its card with photo and description, and its page in Top level and Catalog PDF.</li><li>Not deleted: drawings, parts lists and parts. They stay in the Drawing list.</li></ul><p class="muted small">Only want to take it away for a while? Use “Hidden for customers” instead.</p>`}
       </div><div class="mf"><button type="button" class="btn" data-act="close" id="pdno">Cancel</button><button type="button" class="btn bad" id="pdgo">${second ? '🗑 Yes, delete the product' : 'Continue…'}</button></div></form>`);
     $('#pdno').focus();
     $('#pdgo').onclick = async e => {
       if (!second) return step(true);
-      e.target.disabled = true; try { await api(`/api/admin/machines/${m.id}/delete`, { body: {} }); $('#modal').close(); await done(`“${m.name}” deleted — you can restore it in Administration › Deleted`); } catch (er) { toast(er.message); e.target.disabled = false; }
+      e.target.disabled = true; try { await api(`/api/admin/${m.combo ? 'pdf-keys' : 'machines'}/${m.id}/delete`, { body: {} }); if (m.combo) { const x = { ...SETTINGS.pdfKeys }; delete x[m.id]; SETTINGS = { ...SETTINGS, pdfKeys: x }; } $('#modal').close(); await done(`“${m.name}” deleted — you can restore it in Administration › Deleted`); } catch (er) { toast(er.message); e.target.disabled = false; }
     };
   };
   step(false);
 }
-const productBar = () => '<div class="toolbar"><button type="button" class="btn pri" data-padd1>＋ Add product</button></div>';
+const productBar = () => `<div class="toolbar"><button type="button" class="btn pri" data-padd1>＋ Add product</button>${has('admin.settings') ? '<button type="button" class="btn" data-pcomb title="Combine several top levels in one product">🧩 Combine products…</button>' : ''}</div>`;
+/** saves the card of a product or of a combined product */
+async function productSave(m, body) {
+  if (!m.combo) return api('/api/admin/machines/' + m.id, { body });
+  const k = await api(`/api/admin/pdf-keys/${m.id}/card`, { body }); SETTINGS = { ...SETTINGS, pdfKeys: { ...SETTINGS.pdfKeys, [k.id]: k } }; return k;
+}
 /** the buttons of one page: redraw = draws that page again */
 function productButtons(redraw) {
   const done = async msg => { CATALOG = await api('/api/catalog'); await redraw(); toast(msg); };
   $$('[data-padd1]').forEach(b => { b.onclick = () => productAdd(done); });
-  const of = b => CATALOG.find(m => m.id === b.closest('[data-m]').dataset.m);
+  const of = b => PkNav.all(true).find(m => m.id === b.closest('[data-m]').dataset.m);
+  $$('[data-pcomb]').forEach(b => { b.onclick = () => { sessionStorage.setItem('pdfKey', 'new'); location.hash = '#/admin/pdfkeys'; }; });
+  $$('[data-goconf]').forEach(b => { b.onclick = () => { sessionStorage.setItem('pdfKey', of(b).id); }; });
   $$('[data-pdel1]').forEach(b => { b.onclick = () => productDelete(of(b), done); });
   $$('[data-phdl]').forEach(b => { b.onclick = () => productPictureDownload(of(b)); });
   $$('[data-txdl]').forEach(b => { b.onclick = () => productTextDownload(of(b)); });
