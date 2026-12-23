@@ -125,10 +125,10 @@ if (typeof window !== 'undefined') {
     return { m: { id: cfg.id, name, model: name, overview: { title: name } }, cfg, asm, rows: out, orderBeforeBack: true, ...(repeat && cfg.roots.length > 1 ? { stamp } : {}) };
   };
 
-  window.createKeyPdf = async function (kid, { print = false, plan = null } = {}) {
+  window.createKeyPdf = async function (kid, { print = false, download = false, plan = null } = {}) {
     try {
       const p = plan || await catalogPlanKey(kid);
-      return createCatalogPdf(null, { plan: p, edition: p.cfg.edition, pageStyle: PDF_STYLE, interactive: p.cfg.interactive, colored: p.cfg.interactive, order: p.cfg.interactive, revisions: p.cfg.revisions, photos: p.cfg.photos, compress: p.cfg.compress, print });
+      return createCatalogPdf(null, { plan: p, edition: p.cfg.edition, pageStyle: PDF_STYLE, interactive: p.cfg.interactive, colored: p.cfg.interactive, order: p.cfg.interactive, revisions: p.cfg.revisions, photos: p.cfg.photos, compress: p.cfg.compress, print, download });
     } catch (er) { toast(er.message); }
   };
 
@@ -177,12 +177,12 @@ if (typeof window !== 'undefined') {
       }
       if (k.roots.length === 1) return location.replace(L(k.roots[0].asm, 0));
       const asm = await Promise.all(k.roots.map(r => api('/api/assemblies/' + r.asm).catch(() => null))); if (location.hash !== here) return;
-      $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a><h2>${esc(titleOf(k))}</h2><span class="muted">Choose your version</span><span style="flex:1"></span>${has('catalog.makepdf') ? '<button class="btn pri" id="pkvpdf" title="One PDF with all versions, one after the other, as set in the PDF configurator">🖨 Print combined PDF</button>' : ''}</div>
+      $('#view').innerHTML = `<div class="forside"><div class="fhead"><a href="#/catalog">‹ All products</a><h2>${esc(titleOf(k))}</h2><span class="muted">Choose your version</span><span style="flex:1"></span>${has('catalog.makepdf') ? '<button class="btn pri" id="pkvpdf" title="One PDF with all versions, one after the other, as set in the PDF configurator. It is saved in Downloads.">⬇ Save combined PDF</button>' : ''}</div>
         <div class="pkver">${k.roots.map((r, n) => { const a = asm[n]; if (!a) return ''; const im = a.self?.image || a.sheets?.[0]?.image;
           const subs = [...new Map(a.items.filter(i => i.subAssembly).map(i => [i.subAssembly.id, i])).values()];
           return `<section class="pkv"><a class="pkvtop" href="${L(a.id, n)}"><div class="pkvimg">${im ? `<img src="${esc(im)}" alt="">` : '⚙'}</div><div><b>${esc(r.label || a.title)}</b>${r.group ? `<span class="badge b-info">${esc(r.group)}</span>` : ''}<small>${esc(a.number)} · ${esc(a.title)}</small></div><span class="pkvgo">›</span></a>
             <div class="pkvidx"><h4>Contents</h4>${subs.map(i => `<a href="${L(i.subAssembly.id, n)}"><span>${esc(i.part?.description || i.subAssembly.title)}</span><span class="muted">${esc(i.partNo)}</span></a>`).join('') || '<p class="muted small">No sub-assemblies</p>'}</div></section>`; }).join('')}</div></div>`;
-      $('#view').onclick = null; const b = $('#pkvpdf'); if (b) b.onclick = () => createKeyPdf(kid, { print: true });
+      $('#view').onclick = null; const b = $('#pkvpdf'); if (b) b.onclick = () => createKeyPdf(kid, { download: true });
     },
   };
 

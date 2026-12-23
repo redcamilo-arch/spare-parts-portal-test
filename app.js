@@ -1672,7 +1672,7 @@ async function createCatalogPdf(machineId, override) {
   const name = `${String(m.model || m.name).replace(/[^\w-]+/g, '-')}_spare_parts_list_${today}.pdf`;
   let handle = null, view = null;
   if (override?.print) { view = window.open('', '_blank'); if (view) { view.document.title = 'Creating the PDF…'; view.document.body.textContent = 'Creating the PDF…'; } }   // new tab blocked: the PDF is downloaded instead
-  else if (window.showSaveFilePicker) {
+  else if (!override?.download && window.showSaveFilePicker) {   // download: straight to Downloads, no window and no question
     try { handle = await window.showSaveFilePicker({ suggestedName: name, id: 'catalog-pdf', startIn: 'documents', types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] }); }
     catch (e) { if (e.name === 'AbortError') return; handle = null; }
   }
@@ -2318,7 +2318,7 @@ async function viewForside() {
   const go = id => { sessionStorage.setItem('fdAs', id); viewForside(); };
   if ($('#fsas')) $('#fsas').onchange = e => go(e.target.value); if ($('#fsback')) $('#fsback').onclick = e => { e.preventDefault(); go(ME.role); };
   $('#view').onclick = e => {
-    const kt = e.target.closest('[data-pkey]'); if (kt) { e.preventDefault(); e.stopPropagation(); createKeyPdf(kt.dataset.pkey, { print: true }); return; }
+    const kt = e.target.closest('[data-pkey]'); if (kt) { e.preventDefault(); e.stopPropagation(); createKeyPdf(kt.dataset.pkey, { download: true }); return; }
     const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
 }
 
