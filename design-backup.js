@@ -35,7 +35,7 @@
           catch (e) { db.machines = db.machines.filter(x => x !== m); skip(p.name, e.message); }
           continue;
         }
-        if (!m) { skip(p?.name, 'this product is not here (perhaps in Deleted)'); continue; }
+        if (!m) { skip(p?.name || p?.id, 'this product is not here (perhaps in Deleted)'); continue; }
         const was = JSON.stringify(card(m)), own = String(p.photo || '');
         try { L.editMachine(db, m.id, { ...(p.name !== undefined && String(p.name) !== m.name ? { name: p.name } : {}), description: p.description, order: p.order, hidden: p.hidden, locked: p.locked, ...(own.startsWith('data:') ? { photo: own } : own || p.photo === undefined ? {} : { photo: null }) }); } catch (e) { skip(p.name, e.message); }
         if (/^\/(catalog\/product-photos|uploads)\/[\w./-]+$/.test(own) && !own.includes('..')) m.photo = own;
@@ -45,6 +45,11 @@
       const inZip = new Set(data.combined.map(k => k?.id));
       if (!data.partial) for (const k of keys(db)) if (!inZip.has(k.id)) { R.extra.push(titleOf(k)); if (removeExtra) L.PdfKeys.removeKey(db, k.id, L.Trash, L.by); }
       for (const k of data.combined) {
+        if (k && !k.roots) {   // only the card (order, hidden, locked, text): the versions stay as they are
+          const o = all[k.id]; if (!o) { skip(titleOf(k), 'this combined product is not here'); continue; }
+          const see = x => JSON.stringify([x.order, !!x.hidden, !!x.locked, x.text]), was = see(o), b = {}; for (const [x, y] of [['order', 'order'], ['hidden', 'hidden'], ['locked', 'locked'], ['text', 'description']]) if (k[x] !== undefined) b[y] = k[x];
+          try { L.PdfKeys.editCard(db, o.id, b); if (see(all[k.id]) !== was) R.changed.push(titleOf(all[k.id])); } catch (e) { skip(titleOf(o), e.message); } continue;
+        }
         const old = all[k?.id], gone = (k?.roots || []).filter(r => !has(r?.asm)); if (gone.length) { skip(titleOf(k), `drawing ${gone.map(r => String(r?.asm).replace('_', ' rev ')).join(', ')} is not here`); continue; }
         try {
           const others = { ...all }; delete others[k.id]; const n = L.PdfKeys.clean(k, others); if (['', 'end'].includes(k.place) || /^\w{1,60}$/.test(k.place || '')) n.place = k.place; if (k.card === false) n.hidden = true;
