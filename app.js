@@ -2303,13 +2303,17 @@ function forsideHtml(cfg, edit = false) {
     ${has('admin.drawings') ? '<div class="fhead fedit"><a class="btn sm" href="#/admin/forside">✏ Edit front page</a></div>' : ''}
     ${list.length ? forsideBody(list, cfg, edit) : '<div class="card muted">No products yet.</div>'}</div>`;
 }
+/* a yellow note that floats over the page at the left: only its icon until you click it, and it takes no room in the page */
+const ynote = (id, icon, title, html, cls = '') => `<div class="ynote ${cls}${sessionStorage.getItem('yn:' + id) ? ' open' : ''}" data-yn="${esc(id)}"><button type="button" class="ynb" title="${esc(title)}" aria-label="${esc(title)}" aria-expanded="${!!sessionStorage.getItem('yn:' + id)}">${icon}</button><div class="ynx">${html}</div></div>`;
+document.addEventListener('click', e => { const b = e.target.closest('.ynb'), n = b?.closest('.ynote'); if (!n) return; const on = n.classList.toggle('open'); b.setAttribute('aria-expanded', on); if (on) sessionStorage.setItem('yn:' + n.dataset.yn, '1'); else sessionStorage.removeItem('yn:' + n.dataset.yn); });
+new ResizeObserver(([x]) => document.documentElement.style.setProperty('--head-h', Math.round(x.target.offsetHeight) + 'px')).observe($('header'));   // the note starts right under the top bar
 /* the front page as another account type sees it: the choice is shared with the Forside designer (this browser tab only) */
 const asOptions = (roles, as) => roles.map(r => `<option value="${esc(r.id)}" ${r.id === as?.id ? 'selected' : ''}>${esc(r.name)}${r.id === ME.role ? ' (you)' : ''}</option>`).join('');
 async function viewForside() {
   const hash = location.hash, roles = has('admin.users') && toolOn('fdviewas') ? await api('/api/admin/roles').catch(() => []) : []; if (location.hash !== hash) return;
   const as = roles.find(r => r.id === sessionStorage.getItem('fdAs')) || roles.find(r => r.id === ME.role), other = as && as.id !== ME.role;
   sessionStorage.removeItem('pkSet');
-  $('#view').innerHTML = (roles.length ? `<div class="forside"><label class="fdas fdasbar${other ? ' on' : ''}">👁 See the front page as <select id="fsas">${asOptions(roles, as)}</select>${other ? `<span class="small">This is what “${esc(as.name)}” sees. You are still signed in as ${esc(ME.name)}.</span><button type="button" class="btn sm" id="fsback">Back to my view</button>` : ''}</label></div>` : '')
+  $('#view').innerHTML = (roles.length ? ynote('fdAs', '👁', `See the front page as${other ? ' (now: ' + as.name + ')' : ''}`, `<label>See the front page as <select id="fsas">${asOptions(roles, as)}</select></label>${other ? `<span class="small">This is what “${esc(as.name)}” sees. You are still signed in as ${esc(ME.name)}.</span><button type="button" class="btn sm" id="fsback">Back to my view</button>` : ''}`, 'fdas') : '')
     + seeAs(other ? as : null, () => forsideHtml(SETTINGS?.forside));
   const go = id => { sessionStorage.setItem('fdAs', id); viewForside(); };
   if ($('#fsas')) $('#fsas').onchange = e => go(e.target.value); if ($('#fsback')) $('#fsback').onclick = e => { e.preventDefault(); go(ME.role); };
