@@ -22,6 +22,8 @@ const TOOLS = [
   ]],
   ['Products (Forside and Top level)', [
     ['prodadd', '＋ Add product', '', '[data-padd1]'],
+    ['fdviewas', '👁 See the front page as… (Forside designer)', 'Shows the front page as another account type sees it', '.fdas'],
+    ['fdfree', 'Free places (Forside designer)', 'Every card in its own place, with empty places; hiding the tool does not change the front page', '.fdfree'],
     ['fdbackup', '⬇ ⬆ Export / Import design (Forside)', 'The front page as a ZIP in Downloads: cards, photos, texts, order, look and combined products', '.dbk-forside'],
     ['topbackup', '⬇ ⬆ Export / Import top levels (Top level)', 'Which drawing is the top level of every product, as a ZIP in Downloads', '.dbk-top'],
     ['prodcomb', '🧩 Combine products…', 'Opens the configurator with a new combined product', '[data-pcomb]'],

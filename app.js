@@ -66,19 +66,27 @@ async function boot() {
 }
 
 /* ---------------- Navigation ---------------- */
-function renderNav() {
-  if (!ME) return; toolsApply();
+/* what another account type sees: fn draws with the rights of that type, only for this moment. The account itself does not change. */
+function seeAs(role, fn) {
+  if (!role || role.id === ME.role) return fn();
+  const me = ME; ME = { ...me, role: role.id, isCustomer: !!role.isCustomer, pendingCount: 0, rights: role.locked || role.rights.includes('*') ? Rights.ALL.slice() : role.rights.slice() };
+  try { return fn(); } finally { ME = me; }
+}
+function navItems() {
   const n = Object.keys(getCart()).length;
-  const items = [
+  return [
     ['catalog', 'Catalogue', true],
     ['cart', `Current order${n ? `<span class="count">${n}</span>` : ''}`, has('order.create')],
     ['orders', ME.isCustomer ? 'My orders' : 'Orders', has('order.create', 'orders.manage', 'warehouse', 'accounting')],
     ['warehouse', 'Warehouse', has('warehouse')],
     ['accounting', 'Accounting', has('accounting')],
     ['admin', `Administration${ME.pendingCount ? `<span class="count" title="New account requests">${ME.pendingCount}</span>` : ''}`, adminTabs().length > 0],
-  ];
+  ].filter(i => i[2]);
+}
+function renderNav() {
+  if (!ME) return; toolsApply(); const items = navItems();
   const cur = location.hash.split(/[/?]/)[1] || 'catalog';
-  $('#nav').innerHTML = items.filter(i => i[2]).map(([k, l]) => `<a href="#/${k}" class="${cur === k || (cur === 'order' && k === 'orders') ? 'active' : ''}">${l}</a>`).join('');
+  $('#nav').innerHTML = items.map(([k, l]) => `<a href="#/${k}" class="${cur === k || (cur === 'order' && k === 'orders') ? 'active' : ''}">${l}</a>`).join('');
 }
 window.addEventListener('hashchange', () => { renderNav(); route(); });
 function route() {
@@ -2269,22 +2277,35 @@ const productPhoto = m => m.photo || m.overview?.image || m.fallback || null;
 function productsSorted(all = false) {
   return CATALOG.filter(m => all || !m.hidden).slice().sort((x, y) => (x.order || 0) - (y.order || 0) || String(x.name).localeCompare(String(y.name)));
 }
-function forsideCards(list, cfg, asCustomer = !has('admin.drawings')) {   // the product cards; cfg = settings.forside
+function forsideCards(list, cfg, asCustomer = !has('admin.drawings'), side = false) {   // the product cards; cfg = settings.forside
   const D = ForsideDesign.get(cfg);
   return list.map(m => { const shut = m.locked && asCustomer, tag = shut ? 'div' : 'a';
-    return `<${tag} class="pcard${m.hidden ? ' phidden' : ''}${m.locked ? ' plocked' : ''}" ${shut ? `title="${esc(D.locked.note || D.locked.label)}"` : `href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}"`}>
-      <div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${!shut && has('catalog.makepdf') ? Object.values(SETTINGS?.pdfKeys || {}).filter(x => (x.products?.includes(m.id) || x.id === m.id) && x.roots?.length).map((x, n) => `<span class="pkeytab" style="top:${6 + n * 20}px" data-pkey="${esc(x.id)}" title="Create the catalogue PDF ${esc(x.name)} (key ${esc(x.key)})">📄 ${esc(x.key)}</span>`).join('') : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
-      <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}<b>${esc(m.name)}</b>${m.hidden && D.hidden.show && D.hidden.label ? ` <span class="badge b-warn">${esc(D.hidden.label)}</span>` : ''}${m.locked && D.locked.label ? ` <span class="badge b-gray plockb">${esc(D.locked.label)}</span>` : ''}
+    return `<${tag} class="pcard${m.hidden ? ' phidden' : ''}${m.locked ? ' plocked' : ''}${side ? ' pside' : ''}" data-pc="${esc(m.id)}" ${shut ? `title="${esc(D.locked.note || D.locked.label)}"` : `href="${m.overviewId ? '#/catalog/' + esc(m.overviewId) : '#/product/' + esc(m.id)}" title="${m.overviewId ? 'Open the structure of ' : 'Open '}${esc(m.name)}"`}>
+      ${D.titleTop && !side ? `<div class="phead"><b>${esc(m.name)}</b></div>` : ''}<div class="pphoto">${productPhoto(m) ? `<img src="${esc(productPhoto(m))}" alt="" loading="lazy">` : '<span class="pnone">⚙</span>'}${m.locked && D.locked.icon ? '<span class="plock">🔒</span>' : ''}${!shut && has('catalog.makepdf') ? Object.values(SETTINGS?.pdfKeys || {}).filter(x => (x.products?.includes(m.id) || x.id === m.id) && x.roots?.length).map((x, n) => `<span class="pkeytab" style="top:${6 + n * 20}px" data-pkey="${esc(x.id)}" title="Create the catalogue PDF ${esc(x.name)} (key ${esc(x.key)})">📄 ${esc(x.key)}</span>`).join('') : ''}${m.pdf && has('catalog.pdf') && !shut ? `<span class="pdftab" data-pdf="${esc(m.id)}" title="Open the original spare parts book (PDF)">PDF</span>` : ''}</div>
+      <div class="pbody">${m.series ? `<div class="pseries">${esc(m.series)}</div>` : ''}${D.titleTop && !side ? '' : `<b>${esc(m.name)}</b>`}${m.hidden && D.hidden.show && D.hidden.label ? ` <span class="badge b-warn">${esc(D.hidden.label)}</span>` : ''}${m.locked && D.locked.label ? ` <span class="badge b-gray plockb">${esc(D.locked.label)}</span>` : ''}
         ${m.description && D.showText ? `<p>${esc(m.description)}</p>` : ''}${m.locked && D.locked.note ? `<div class="pnote">${esc(D.locked.note)}</div>` : ''}</div></${tag}>`; }).join('');
 }
-const forsideAttrs = cfg => { const D = ForsideDesign.get(cfg); return `class="forside${D.shadow ? '' : ' noshadow'}" style="${ForsideDesign.vars(cfg)}"`; };
-async function viewForside() {
-  sessionStorage.removeItem('pkSet'); const list = PkNav.all(has('admin.drawings'));   // products and combined products
-  $('#view').innerHTML = `<div ${forsideAttrs(SETTINGS?.forside)}>
+const forsideAttrs = cfg => { const D = ForsideDesign.get(cfg); return `class="forside${D.shadow ? '' : ' noshadow'}${D.titleTop ? ' ttop' : ''}${D.upper ? ' tupper' : ''}${D.line ? ' tline' : ''}" style="${ForsideDesign.vars(cfg)}"`; };
+/* the cards: one after the other, or in their own places with empty places between them (edit = Forside designer) */
+function forsideBody(list, cfg, edit = false) {
+  const D = ForsideDesign.get(cfg); if (D.layout !== 'free') return `<div class="pgrid">${forsideCards(list, cfg)}</div>`;
+  const A = ForsideDesign.arrange(list, cfg, edit ? 1 : 0), taken = new Set(), at = ([c, r, w, h]) => `style="--a:${r + 1}/${c + 1}/span ${h}/span ${w}"`;
+  const cell = ({ id, m, mod, box }) => { for (let c = box[0]; c < box[0] + box[2]; c++) for (let r = box[1]; r < box[1] + box[3]; r++) taken.add(c + ',' + r);
+    return `<div class="fslot${mod ? ' fmod f' + mod.type : ''}${box[3] > 1 ? ' ftall' : ''}" ${at(box)} ${edit ? `data-slot="${box}" data-it="${esc(id)}"` : ''}>${m ? forsideCards([m], cfg, undefined, D.colCard[box[0]] === 'side') : mod.type === 'title' ? `<h3 class="fcolh"><span>${esc(mod.text) || (edit ? 'Title' : '&nbsp;')}</span></h3>` : edit ? 'space' : ''}</div>`; };
+  let html = A.items.map(cell).join('');
+  if (edit) for (let r = 0; r < A.n; r++) for (let c = 0; c < D.cols; c++) if (!taken.has(c + ',' + r)) html += `<div class="fslot fempty" ${at([c, r, 1, 1])} data-slot="${c},${r},1,1">empty</div>`;
+  return `<div class="ffree" style="--rows:${A.rows.join(' ')}">${html}</div>
+    ${A.rest.length || edit ? `<div class="frest" ${edit ? 'data-slot="rest"' : ''}>${D.rest && A.rest.length ? `<h3 class="fcolh"><span>${esc(D.rest)}</span></h3>` : ''}<div class="pgrid">${forsideCards(A.rest, cfg)}</div></div>` : ''}`;
+}
+function forsideHtml(cfg, edit = false) {
+  const list = PkNav.all(has('admin.drawings'));   // products and combined products
+  return `<div ${forsideAttrs(cfg)}>
     <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
       ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
-    ${list.length ? `<div class="pgrid">${forsideCards(list, SETTINGS?.forside)}</div>`
-      : '<div class="card muted">No products yet.</div>'}</div>`;
+    ${list.length ? forsideBody(list, cfg, edit) : '<div class="card muted">No products yet.</div>'}</div>`;
+}
+async function viewForside() {
+  sessionStorage.removeItem('pkSet'); $('#view').innerHTML = forsideHtml(SETTINGS?.forside);
   $('#view').onclick = e => {
     const kt = e.target.closest('[data-pkey]'); if (kt) { e.preventDefault(); e.stopPropagation(); createKeyPdf(kt.dataset.pkey, { print: true }); return; }
     const t = e.target.closest('[data-pdf]'); if (!t) return; e.preventDefault(); e.stopPropagation(); openPdf(CATALOG.find(m => m.id === t.dataset.pdf)); };
@@ -3119,11 +3140,15 @@ function showSignup() {
 /* ---- Administration › Forside designer: how the product cards look (size, space, text, transparency, hidden, locked) ---- */
 async function adminForsideDesign(head) {
   let cfg = ForsideDesign.get(SETTINGS?.forside), saved = JSON.stringify(cfg);
-  const R = (k, label, lo, hi, unit = 'px', step = 1) => ({ k, label, lo, hi, unit, step }), C = (k, label) => ({ k, label, ck: 1 }), T = (k, label) => ({ k, label, tx: 1 }), O = (k, label, opts) => ({ k, label, opts });
+  const R = (k, label, lo, hi, unit = 'px', step = 1) => ({ k, label, lo, hi, unit, step }), C = (k, label) => ({ k, label, ck: 1 }), T = (k, label) => ({ k, label, tx: 1 }), O = (k, label, opts) => ({ k, label, opts }), H = (k, label) => ({ k, label, col: 1 });
+  const roles = has('admin.users') ? await api('/api/admin/roles').catch(() => []) : [];
+  let as = roles.find(r => r.id === sessionStorage.getItem('fdAs')) || roles.find(r => r.id === ME.role) || null, sel = null;   // sel = the chosen place { box, id }
   const GROUPS = [
+    ['Places', [O('layout', 'Cards', [['auto', 'Automatic, one after the other'], ['free', 'Free places']]), R('cols', 'Columns', 1, 5, ''),
+      ...[0, 1, 2, 3, 4].flatMap(i => [O(`colCard.${i}`, `Cards column ${i + 1}`, [['', 'Photo on top'], ['side', 'Text left, photo right']])]), R('headSize', 'Size of the titles', 10, 60, 'px'), T('rest', 'Title of the part below')]],
     ['Cards', [R('cardW', 'Width (smallest)', 100, 600), R('photoH', 'Photo height', 60, 600), R('gap', 'Space between', 0, 80), R('pad', 'Space inside', 0, 40), R('radius', 'Round corners', 0, 40), R('opacity', 'Visible', 10, 100, '%', 5),
       O('fit', 'Photo', [['contain', 'Whole photo'], ['cover', 'Fill the box (cut)']]), C('shadow', 'Lift the card under the mouse')]],
-    ['Text', [R('seriesSize', 'Series size', 8, 30, 'px', 0.5), R('titleSize', 'Name size', 9, 48, 'px', 0.5), R('textSize', 'Description size', 8, 30, 'px', 0.5), R('lines', 'Description lines', 1, 12, ''),
+    ['Text', [R('seriesSize', 'Series size', 8, 30, 'px', 0.5), R('titleSize', 'Name size', 9, 48, 'px', 0.5), R('textSize', 'Description size', 8, 30, 'px', 0.5), R('lines', 'Description lines', 1, 12, ''), C('titleTop', 'Name above the photo'), C('upper', 'Name in capital letters'), C('line', 'Line under the name'), H('lineColor', 'Colour of the line'),
       O('align', 'Alignment', [['left', 'Left'], ['center', 'Centre']]), C('showText', 'Show the description')]],
     ['Hidden product (only administrators see it)', [R('hidden.opacity', 'Visible', 10, 100, '%', 5), C('hidden.gray', 'Black and white'), R('hidden.blur', 'Blur', 0, 12), C('hidden.show', 'Show the label'), T('hidden.label', 'Label')]],
     ['Locked product (customers see it, can not open it)', [R('locked.opacity', 'Visible', 10, 100, '%', 5), C('locked.gray', 'Black and white'), R('locked.blur', 'Blur', 0, 12), C('locked.icon', 'Padlock on the photo'), T('locked.label', 'Label'), T('locked.note', 'Text under the name')]],
@@ -3133,25 +3158,67 @@ async function adminForsideDesign(head) {
   const sample = ex ? [{ ...ex, hidden: false, locked: false }, { ...ex, hidden: true, locked: false }, { ...ex, hidden: false, locked: true }] : [];
   $('#view').innerHTML = `<div class="card">${head}
     <p class="muted small">How the product cards of the front page look. The preview on the right changes while you move the sliders; customers see it after <b>Save</b>. To hide or lock a product: tick it in <a href="#/admin/forside">🏠 Forside</a>.</p>
-    <div class="fdgrid"><div class="fdctl">${GROUPS.map(([g, items]) => `<h4>${g}</h4>${items.map(i => i.ck ? `<label class="ck"><input type="checkbox" data-k="${i.k}"> ${i.label}</label>`
+    <div class="fdgrid"><div class="fdctl">${GROUPS.map(([g, items]) => `<div class="${g === 'Places' ? 'fdfree' : 'fdg'}"><h4>${g}</h4>${items.map(i => i.ck ? `<label class="ck"><input type="checkbox" data-k="${i.k}"> ${i.label}</label>`
+      : i.col ? `<label class="tx">${i.label}<input type="color" data-k="${i.k}"></label>`
       : i.tx ? `<label class="tx">${i.label}<input data-k="${i.k}" maxlength="80"></label>`
       : i.opts ? `<label class="tx">${i.label}<select data-k="${i.k}">${i.opts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>`
-      : `<label>${i.label}<input type="range" data-k="${i.k}" min="${i.lo}" max="${i.hi}" step="${i.step}"><output data-o="${i.k}"></output></label>`).join('')}`).join('')}
+      : `<label>${i.label}<input type="range" data-k="${i.k}" min="${i.lo}" max="${i.hi}" step="${i.step}"><output data-o="${i.k}"></output></label>`).join('')}</div>`).join('')}
       <div class="row" style="margin-top:12px"><button class="btn pri" id="fdsave">Save</button><button class="btn" id="fdundo">Discard</button><button class="btn" id="fdstd" title="Back to the standard look (press Save to keep it)">Standard</button></div></div>
-      <div class="fdprev"><h5>Front page</h5><div id="fdp1"></div><h5>Normal · hidden · locked (as a customer sees a locked product)</h5><div id="fdp2"></div></div></div></div>`;
+      <div class="fdprev">${roles.length ? `<label class="fdas">👁 See the front page as <select id="fdas">${roles.map(r => `<option value="${esc(r.id)}" ${r.id === as?.id ? 'selected' : ''}>${esc(r.name)}${r.id === ME.role ? ' (you)' : ''}</option>`).join('')}</select><span class="small muted">Only the picture below changes; you stay signed in as you are.</span></label>` : ''}<h5>Front page</h5><p class="small muted" id="fdhint"></p><div class="fdbar" id="fdbar" hidden></div><div class="fdwin"><div id="fdp1"></div></div><h5>Normal · hidden · locked (as a customer sees a locked product)</h5><div id="fdp2"></div></div></div></div>`;
   const unit = Object.fromEntries(GROUPS.flatMap(g => g[1]).map(i => [i.k, i.unit]));
-  const fill = () => $$('[data-k]').forEach(el => { const v = getK(el.dataset.k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; const o = $(`[data-o="${el.dataset.k}"]`); if (o) o.textContent = v + (unit[el.dataset.k] || ''); });
+  const fill = () => { $$('[data-k]').forEach(el => { const v = getK(el.dataset.k); if (el.type === 'checkbox') el.checked = !!v; else el.value = v; const o = $(`[data-o="${el.dataset.k}"]`); if (o) o.textContent = v + (unit[el.dataset.k] || '');
+    const i = +(el.dataset.k.match(/^colCard\.(\d)/)?.[1] ?? -1), free = cfg.layout === 'free'; if (i >= 0 || ['cols', 'rest', 'headSize'].includes(el.dataset.k)) el.closest('label').hidden = !free || i >= cfg.cols; if (el.dataset.k === 'cardW') el.closest('label').title = free ? 'Used for the part below the free places' : ''; }); };
   const paint = () => {
-    $('#fdp1').innerHTML = `<div ${forsideAttrs(cfg)}><div class="pgrid">${forsideCards(list, cfg, false)}</div></div>`;
+    const mine = !as || as.id === ME.role, edit = mine && cfg.layout === 'free' && toolOn('fdfree');
+    $('#fdp1').innerHTML = seeAs(mine ? null : as, () => `<div class="fdnav"><b>⚙️ ${esc(SETTINGS?.company?.name || SETTINGS?.company || '')}</b>${navItems().map(([k, l]) => `<span class="${k === 'catalog' ? 'on' : ''}">${l}</span>`).join('')}<i>${esc(as?.name || ME.name)}</i></div>${forsideHtml(cfg, edit)}`);
+    $('#fdp1').classList.toggle('fdedit', edit); $('#fdhint').textContent = edit ? 'Works like a table: drag a card to its place, or click it and then an empty place. Click a card, title or empty place to change its width and height; hold Shift and click another place to merge them. “Empty” places stay empty on the front page. Drop a card in the part below to take it out.' : mine ? '' : `This is what “${as.name}” sees: the menu, the products and the buttons on the cards.`;
+    $('#fdbar').hidden = !edit; if (sel && edit) $$('#fdp1 [data-slot]').forEach(x => { if (x.dataset.slot !== 'rest' && ForsideDesign.hit(x.dataset.slot.split(',').map(Number), sel.box)) x.classList.add('fpick'); }); if (sel?.rest && edit) $(`#fdp1 [data-pc="${CSS.escape(sel.id)}"]`)?.classList.add('fpick');
     $('#fdp2').innerHTML = `<div ${forsideAttrs(cfg)}><div class="pgrid">${forsideCards(sample.slice(0, 2), cfg, false)}${forsideCards(sample.slice(2), cfg, true)}</div></div>`;
     $('#fdsave').textContent = JSON.stringify(cfg) !== saved ? 'Save •' : 'Save';
-    $$('#fdp1 a, #fdp2 a').forEach(a => a.onclick = e => e.preventDefault());
+    $$('#fdp1 [data-pc], #fdp1 .fmod').forEach(x => { x.draggable = edit; }); $$('#fdp1 img').forEach(x => { x.draggable = false; });
+    $$('#fdp2 a').forEach(a => a.onclick = e => e.preventDefault());
   };
-  $('.fdctl').oninput = e => { const el = e.target.closest('[data-k]'); if (!el) return; setK(el.dataset.k, el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value); fill(); paint(); };
-  $('#fdstd').onclick = () => { cfg = ForsideDesign.get(null); fill(); paint(); };
-  $('#fdundo').onclick = () => { cfg = JSON.parse(saved); fill(); paint(); };
-  $('#fdsave').onclick = async () => { try { const r = await api('/api/admin/forside-design', { body: cfg }); SETTINGS = { ...SETTINGS, forside: r }; cfg = ForsideDesign.get(r); saved = JSON.stringify(cfg); fill(); paint(); toast('Front page design saved'); } catch (er) { toast(er.message); } };
-  fill(); paint();
+  $('.fdctl').oninput = e => { const el = e.target.closest('[data-k]'); if (!el) return; setK(el.dataset.k, el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value);
+    if (el.dataset.k === 'layout' && cfg.layout === 'free' && !Object.keys(cfg.places).length) list.filter(m => !m.hidden).forEach((m, i) => { cfg.places[m.id] = [i % cfg.cols, Math.floor(i / cfg.cols), 1, 1]; });   // start with the order of today
+    if (['layout', 'cols'].includes(el.dataset.k)) sel = null; fill(); bar(); paint(); };
+  if ($('#fdas')) $('#fdas').onchange = e => { as = roles.find(r => r.id === e.target.value); sessionStorage.setItem('fdAs', as.id); sel = null; bar(); paint(); };
+  /* free places, like a table: drag, click, merge, width and height */
+  const P1 = $('#fdp1'), editing = () => P1.classList.contains('fdedit'), nums = s => s.split(',').map(Number);
+  const pick = id => { const b = ForsideDesign.get(cfg).places[id]; sel = b ? { id, box: b } : null; };
+  const use = (r, id) => { if (!r) return toast('The table can not be longer'); Object.assign(cfg, r); if (id) pick(id); else sel = null; bar(); paint(); };
+  const put = (id, s) => use(ForsideDesign.place(cfg, id, s === 'rest' ? null : nums(s).slice(0, 2)), s === 'rest' ? null : id);
+  const inBox = b => Object.entries(ForsideDesign.get(cfg).places).filter(([k, x]) => (cfg.mods[k] || list.some(m => m.id === k)) && ForsideDesign.hit(x, b));
+  const add = type => { const id = 'zz_' + Date.now().toString(36); let base = cfg, box = sel && !sel.id && !inBox(sel.box).length ? sel.box : null;
+    if (!box) { const r = sel?.id && !sel.rest ? sel.box[1] : 0; base = ForsideDesign.addRow(cfg, r); if (!base) return use(null); box = [0, r, cfg.cols, 1]; }
+    cfg.mods = { ...cfg.mods, [id]: { type, text: '' } }; use(ForsideDesign.place({ ...cfg, ...base }, id, box), id); $('#fbtext')?.focus(); };
+  const merge = () => { const all = inBox(sel.box); if (all.length > 1) return toast('Only one card or title can stand in merged places. Move the others first.');
+    if (all.length) return use(ForsideDesign.place(cfg, all[0][0], sel.box), all[0][0]); add('space'); };
+  const bar = () => { const mod = sel?.id && cfg.mods[sel.id], one = sel && !sel.rest, many = one && !sel.id && sel.box[2] * sel.box[3] > 1, sz = (k, l, v) => `<span class="fbsz">${l} <button class="btn sm" data-sz="${k},-1">−</button><b>${v}</b><button class="btn sm" data-sz="${k},1">＋</button></span>`;
+    $('#fdbar').innerHTML = `<button class="btn sm" data-b="title" title="A title in the chosen place, or in a new row above it">＋ Title</button><button class="btn sm" data-b="space" title="An empty block that keeps its place">＋ Space</button><button class="btn sm" data-b="row" title="A new empty row above the chosen place">＋ Row</button>
+      ${one ? `<button class="btn sm" data-b="delrow" title="Removes this row; cards in it go to the part below">✕ Row</button>` : ''}${many ? '<button class="btn sm pri" data-b="merge">⊞ Merge</button>' : ''}
+      ${one && sel.id ? `${sz(2, 'Columns wide', sel.box[2])}${sz(3, 'Rows high', sel.box[3])}${sel.box[2] * sel.box[3] > 1 ? '<button class="btn sm" data-b="split">Split</button>' : ''}<button class="btn sm" data-b="out">${mod ? '🗑 Remove' : '↓ Take out'}</button>` : ''}
+      ${one ? `<label class="fbsz">Row height <input type="number" id="fbh" min="0" max="800" step="10" value="${cfg.rowH[sel.box[1]] || ''}" placeholder="auto"> px</label>` : ''}
+      ${mod?.type === 'title' ? `<input id="fbtext" maxlength="80" placeholder="Text of the title" value="${esc(mod.text)}">` : ''}`; };
+  $('#fdbar').onclick = e => { const z = e.target.closest('[data-sz]')?.dataset.sz.split(','), b = e.target.closest('[data-b]')?.dataset.b, r = sel && !sel.rest ? sel.box[1] : 0;
+    if (z) { const x = [...sel.box]; x[z[0]] += +z[1]; if (x[2] < 1 || x[3] < 1 || x[2] > cfg.cols || x[3] > 10) return; return use(ForsideDesign.place(cfg, sel.id, x), sel.id); }
+    if (b === 'title' || b === 'space') add(b); else if (b === 'row') use(ForsideDesign.addRow(cfg, r)); else if (b === 'delrow') use(ForsideDesign.delRow(cfg, r));
+    else if (b === 'merge') merge(); else if (b === 'split') use(ForsideDesign.place(cfg, sel.id, [sel.box[0], r, 1, 1]), sel.id); else if (b === 'out') use(ForsideDesign.place(cfg, sel.id, null)); };
+  $('#fdbar').oninput = e => { if (e.target.id === 'fbtext') cfg.mods[sel.id].text = e.target.value; else if (e.target.id === 'fbh') { const r = sel.box[1], v = +e.target.value; cfg.rowH = { ...cfg.rowH }; if (v >= 10) cfg.rowH[r] = Math.min(800, v); else delete cfg.rowH[r]; } paint(); };
+  P1.onclick = e => { e.preventDefault(); if (!editing()) return; const el = e.target.closest('[data-slot]'), s = el?.dataset.slot, card = e.target.closest('[data-pc]')?.dataset.pc; if (!s) return;
+    if (s === 'rest') sel = card && sel?.id !== card ? { id: card, rest: true, box: [-1, -1, 1, 1] } : null;
+    else { const b = nums(s), id = el.dataset.it;
+      if (e.shiftKey && sel && !sel.rest) { const a = sel.box, c = Math.min(a[0], b[0]), r = Math.min(a[1], b[1]); sel = { box: [c, r, Math.max(a[0] + a[2], b[0] + b[2]) - c, Math.max(a[1] + a[3], b[1] + b[3]) - r] }; }
+      else if (!id && sel?.id) return put(sel.id, s); else sel = id && id !== sel?.id ? { id, box: b } : id || (sel && sel.box.join() === s) ? null : { box: b }; }
+    bar(); paint(); };
+  P1.ondragstart = e => { const id = e.target.closest?.('[data-it]')?.dataset.it || e.target.closest?.('[data-pc]')?.dataset.pc; if (!editing() || !id) return e.preventDefault(); e.dataTransfer.setData('text/plain', 'card:' + id); e.dataTransfer.effectAllowed = 'move'; };
+  P1.ondragover = e => { if (!editing()) return; const s = e.target.closest('[data-slot]'); $$('#fdp1 .fover').forEach(x => x.classList.remove('fover')); if (s) { e.preventDefault(); s.classList.add('fover'); } };
+  P1.ondrop = e => { const t = e.dataTransfer.getData('text/plain'), s = e.target.closest('[data-slot]')?.dataset.slot, id = t.slice(5); if (!editing() || !s || !t.startsWith('card:')) return; e.preventDefault(); if (cfg.mods[id] ? s !== 'rest' : list.some(m => m.id === id)) put(id, s); };
+  const size = () => { const w = $('.fdwin')?.clientWidth; if (w) P1.style.zoom = Math.min(1, w / 1300); };   // the preview is the page on a wide screen, made smaller
+  new ResizeObserver(size).observe($('.fdwin'));
+  $('#fdstd').onclick = () => { cfg = ForsideDesign.get(null); sel = null; fill(); bar(); paint(); };
+  $('#fdundo').onclick = () => { cfg = JSON.parse(saved); sel = null; fill(); bar(); paint(); };
+  $('#fdsave').onclick = async () => { try { const r = await api('/api/admin/forside-design', { body: cfg }); SETTINGS = { ...SETTINGS, forside: r }; cfg = ForsideDesign.get(r); saved = JSON.stringify(cfg); sel = null; fill(); bar(); paint(); toast('Front page design saved'); } catch (er) { toast(er.message); } };
+  fill(); bar(); paint();
 }
 
 /* ---- Administration › Data sheet: every table with all its columns, read only; a filter above each column ---- */
