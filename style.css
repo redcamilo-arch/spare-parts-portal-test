@@ -250,7 +250,7 @@ select.lrev{font-size:12px;padding:2px 4px}
 
 /* ---- Forside (front page) ---- */
 .forside{max-width:1300px;margin:0 auto}
-.fhead{display:flex;align-items:baseline;gap:12px;margin:4px 0 16px}.fhead h2{margin:0}
+.fhead{display:flex;align-items:baseline;gap:12px;margin:4px 0 16px}.fhead h2{margin:0}.fhead.fedit{justify-content:flex-end;margin:0 0 8px}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}
 .pcard{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;color:inherit;text-decoration:none;transition:box-shadow .15s,transform .15s}
 .pcard:hover{box-shadow:0 8px 24px rgba(15,23,42,.12);transform:translateY(-2px)}

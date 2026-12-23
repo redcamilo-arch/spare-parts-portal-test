@@ -2300,8 +2300,7 @@ function forsideBody(list, cfg, edit = false) {
 function forsideHtml(cfg, edit = false) {
   const list = PkNav.all(has('admin.drawings'));   // products and combined products
   return `<div ${forsideAttrs(cfg)}>
-    <div class="fhead"><h2>Spare parts catalogue</h2><span class="muted">Choose your machine</span><span style="flex:1"></span>
-      ${has('admin.drawings') ? '<a class="btn sm" href="#/admin/forside">✏ Edit front page</a>' : ''}</div>
+    ${has('admin.drawings') ? '<div class="fhead fedit"><a class="btn sm" href="#/admin/forside">✏ Edit front page</a></div>' : ''}
     ${list.length ? forsideBody(list, cfg, edit) : '<div class="card muted">No products yet.</div>'}</div>`;
 }
 async function viewForside() {
@@ -3170,7 +3169,7 @@ async function adminForsideDesign(head) {
     const i = +(el.dataset.k.match(/^colCard\.(\d)/)?.[1] ?? -1), free = cfg.layout === 'free'; if (i >= 0 || ['cols', 'rest', 'headSize'].includes(el.dataset.k)) el.closest('label').hidden = !free || i >= cfg.cols; if (el.dataset.k === 'cardW') el.closest('label').title = free ? 'Used for the part below the free places' : ''; }); };
   const paint = () => {
     const mine = !as || as.id === ME.role, edit = mine && cfg.layout === 'free' && toolOn('fdfree');
-    $('#fdp1').innerHTML = seeAs(mine ? null : as, () => `<div class="fdnav"><b>⚙️ ${esc(SETTINGS?.company?.name || SETTINGS?.company || '')}</b>${navItems().map(([k, l]) => `<span class="${k === 'catalog' ? 'on' : ''}">${l}</span>`).join('')}<i>${esc(as?.name || ME.name)}</i></div>${forsideHtml(cfg, edit)}`);
+    $('#fdp1').innerHTML = seeAs(mine ? null : as, () => `<div class="fdnav"><b>${esc(SETTINGS?.company?.name || SETTINGS?.company || '')}</b>${navItems().map(([k, l]) => `<span class="${k === 'catalog' ? 'on' : ''}">${l}</span>`).join('')}<i>${esc(as?.name || ME.name)}</i></div>${forsideHtml(cfg, edit)}`);
     $('#fdp1').classList.toggle('fdedit', edit); $('#fdhint').textContent = edit ? 'Works like a table: drag a card to its place, or click it and then an empty place. Click a card, title or empty place to change its width and height; hold Shift and click another place to merge them. “Empty” places stay empty on the front page. Drop a card in the part below to take it out.' : mine ? '' : `This is what “${as.name}” sees: the menu, the products and the buttons on the cards.`;
     $('#fdbar').hidden = !edit; $('#fdsample').hidden = !mine; if (sel && edit) $$('#fdp1 [data-slot]').forEach(x => { if (x.dataset.slot !== 'rest' && ForsideDesign.hit(x.dataset.slot.split(',').map(Number), sel.box)) x.classList.add('fpick'); }); if (sel?.rest && edit) $(`#fdp1 [data-pc="${CSS.escape(sel.id)}"]`)?.classList.add('fpick');
     $('#fdp2').innerHTML = `<div ${forsideAttrs(cfg)}><div class="pgrid">${forsideCards(sample.slice(0, 2), cfg, false)}${forsideCards(sample.slice(2), cfg, true)}</div></div>`;
